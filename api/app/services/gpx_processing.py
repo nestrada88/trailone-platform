@@ -282,23 +282,21 @@ def generate_waypoints(
     def interpolate_point(p1, p2, fraction):
         lat = p1.latitude + fraction * (p2.latitude - p1.latitude)
         lon = p1.longitude + fraction * (p2.longitude - p1.longitude)
-        ele1 = p1.elevation or 0
-        ele2 = p2.elevation or 0
-        ele = ele1 + fraction * (ele2 - ele1)
+        if p1.elevation is None or p2.elevation is None:
+            return lat, lon, None  # unknown, not 0 m
+        ele = p1.elevation + fraction * (p2.elevation - p1.elevation)
         return lat, lon, ele
 
     start = points[0]
     waypoints.append(create_waypoint(start.latitude, start.longitude, start.elevation, f'{prefix}_TH', 'Trail Head'))
 
-    highest_point = start
-    lowest_point = start
     dataset_size = len(points)
 
-    for point in points[1:]:
-        if (point.elevation or 0) > (highest_point.elevation or 0):
-            highest_point = point
-        if (point.elevation or 0) < (lowest_point.elevation or 0):
-            lowest_point = point
+    # Highest/lowest among points that have an elevation; a missing elevation is
+    # unknown, not 0 m. Without any elevation both fall back to the trail head.
+    with_elevation = [point for point in points if point.elevation is not None]
+    highest_point = max(with_elevation, key=lambda point: point.elevation, default=start)
+    lowest_point = min(with_elevation, key=lambda point: point.elevation, default=start)
 
     segment_distances = []
     for p1, p2 in pairs:
