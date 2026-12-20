@@ -190,7 +190,12 @@ The GPX uploader expects:
 - at least two track points
 - valid latitude and longitude values
 
-The backend also enforces sensible limits for uploaded file size and number of points.
+Limits:
+
+- maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
+- maximum track points: 200,000
+
+The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The nginx proxy in [frontend/nginx.conf](frontend/nginx.conf) allows request bodies of up to 21 MiB (`client_max_body_size 21m`) to leave room for multipart encoding; if you raise the API limit, raise that value too, or uploads through the web interface fail with HTTP 413.
 
 ## Configuration
 
@@ -238,7 +243,7 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 ## Troubleshooting
 
 - If the frontend cannot reach the API, confirm that both Docker services are running and that the frontend is using the same-origin proxy path.
-- If uploads fail, verify that the file is a valid GPX file and that it is not too large.
+- If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the request was stopped by nginx before reaching the API: check `client_max_body_size` in `frontend/nginx.conf`.
 - If the API returns validation errors, check that the GPX file contains track points and that the coordinates are valid.
 - If you want to inspect the API behavior interactively, open the Swagger UI at http://localhost:8000/docs.
 
