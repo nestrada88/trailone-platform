@@ -91,7 +91,10 @@ async def analyze_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     content = await _read_upload(file, settings)
-    analysis = analyze_gpx(content, file.filename or 'upload.gpx', settings.max_points)
+    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
+    analysis = await run_in_threadpool(
+        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+    )
     parsed = analysis['parsed']
     return AnalyzeResponse(
         tracks=parsed['tracks'],
@@ -107,7 +110,10 @@ async def elevation_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     content = await _read_upload(file, settings)
-    analysis = analyze_gpx(content, file.filename or 'upload.gpx', settings.max_points)
+    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
+    analysis = await run_in_threadpool(
+        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+    )
     parsed = analysis['parsed']
     return AnalyzeResponse(
         tracks=parsed['tracks'],
