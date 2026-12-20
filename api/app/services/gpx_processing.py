@@ -231,12 +231,23 @@ def create_waypoint(*args):
     )
 
 
-def generate_waypoints(points, prefix: str, step_size: float, distance_method: str = 'auto', segments=None):
+def generate_waypoints(
+    points,
+    prefix: str,
+    step_size: float,
+    distance_method: str = 'auto',
+    segments=None,
+    max_waypoints: int | None = None,
+):
     """Generate markers along the track.
 
     ``segments`` (lists of points, in order) marks the gaps in the track: the gap
     between the end of one segment and the start of the next is not distance, and
     markers keep counting across it. Without ``segments`` the points form one segment.
+
+    ``max_waypoints`` caps the total count (markers plus the fixed trail head, halfway,
+    trail end, highest and lowest points); a request over it is refused before any
+    waypoint is created.
     """
     waypoints = []
     if not points or len(points) < 2:
@@ -280,6 +291,22 @@ def generate_waypoints(points, prefix: str, step_size: float, distance_method: s
     total_distance = sum(segment_distances)
     halfway_distance = total_distance / 2
     step_meters = step_size * 1000
+
+    if max_waypoints is not None:
+        fixed_count = 4 + (1 if total_distance > 0 else 0)
+        planned = int(total_distance // step_meters) + fixed_count
+        if planned > max_waypoints:
+            marker_room = max_waypoints - fixed_count
+            if marker_room <= 0:
+                raise GPXProcessingError(
+                    f'The maximum of {max_waypoints} waypoints leaves no room for distance markers.'
+                )
+            minimum_step_km = math.ceil(total_distance / marker_room) / 1000
+            raise GPXProcessingError(
+                f'Step size {step_size} km would generate {planned} waypoints; '
+                f'the maximum is {max_waypoints}. '
+                f'Use a step size of at least {minimum_step_km:.3f} km for this track.'
+            )
     next_marker_distance = step_meters
     halfway_added = False
 

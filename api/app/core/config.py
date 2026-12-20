@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     # multipart encoding; keep equal to client_max_body_size in frontend/nginx.conf.
     max_request_body_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
     max_points: int = Field(default=200_000)
+    # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
+    max_generated_waypoints: int = Field(default=5000, ge=5)
     temp_output_dir: str = Field(default='/tmp')
 
     # Opt-in reverse geocoding (Nominatim) of generated waypoints.

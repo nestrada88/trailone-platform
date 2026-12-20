@@ -194,6 +194,7 @@ Limits:
 
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
 - maximum track points: 200,000
+- maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
 The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it. If you raise the file limit, raise both body limits too, or uploads fail with HTTP 413.
 
@@ -210,6 +211,7 @@ Useful settings include:
 - `TRAILONE_MAX_UPLOAD_SIZE_BYTES`
 - `TRAILONE_MAX_REQUEST_BODY_BYTES` (default 22020096, 21 MiB; keep equal to nginx `client_max_body_size`)
 - `TRAILONE_MAX_POINTS`
+- `TRAILONE_MAX_GENERATED_WAYPOINTS` (default 5000)
 
 Reverse geocoding settings:
 

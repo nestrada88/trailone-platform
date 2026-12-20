@@ -143,6 +143,7 @@ async def generate_waypoints_endpoint(
             step_size,
             distance_method=distance_method,
             segments=parsed['segment_points'],
+            max_waypoints=settings.max_generated_waypoints,
         )
         summary = None
         if geocoder is not None:
