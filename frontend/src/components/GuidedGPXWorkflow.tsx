@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AnalyzeResponse, DistanceMethod, analyzeGpx, generateWaypoints } from "../api/client";
+import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GeocodingSummary, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
 const stages = [
@@ -16,6 +16,7 @@ type GeneratedOutput = {
   count: number;
   trackPoints: number;
   waypointNames: string[];
+  geocoding: GeocodingSummary | null;
 };
 
 function fileSize(bytes: number): string {
@@ -61,6 +62,7 @@ async function verifyOutput(
     waypointNames: waypoints.slice(originalWaypointCount).map(
       element => element.getElementsByTagNameNS("*", "name")[0]?.textContent ?? "Unnamed marker"
     ),
+    geocoding: null,
   };
 }
 
@@ -72,6 +74,7 @@ export default function GuidedGPXWorkflow() {
   const [prefix, setPrefix] = useState("TRK");
   const [interval, setIntervalValue] = useState("1");
   const [method, setMethod] = useState<DistanceMethod>("auto");
+  const [reverseGeocode, setReverseGeocode] = useState(false);
   const [output, setOutput] = useState<GeneratedOutput | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -117,8 +120,9 @@ export default function GuidedGPXWorkflow() {
     if (!file || !analysis || !configurationValid) { setError("A validated GPX file and a valid configuration are required."); return; }
     setBusy(true); clearFeedback(); invalidateOutput();
     try {
-      const response = await generateWaypoints(file, prefix, intervalNumber, method);
-      const result = await verifyOutput(response.blob, response.filename ?? "trailone_waypoints.gpx", response.generatedCount, analysis.total_points, file);
+      const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode);
+      const verified = await verifyOutput(response.blob, response.filename ?? "trailone_waypoints.gpx", response.generatedCount, analysis.total_points, file);
+      const result = { ...verified, geocoding: response.geocoding };
       setOutput(result); setStage(3); setMaxReached(3);
       setNotice("GPX generated and structurally checked. Review the output before export.");
     } catch (cause) {
@@ -192,19 +196,21 @@ export default function GuidedGPXWorkflow() {
             <div className="form-field"><label className="form-label" htmlFor="prefix">Waypoint prefix</label><input id="prefix" value={prefix} maxLength={6} minLength={3} pattern="[A-Z]{3,6}" onChange={e => {changeConfig(); setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6));}} aria-describedby="prefix-help"/><p className="field-help" id="prefix-help">3–6 uppercase letters. Example: LCST.</p></div>
             <div className="form-field"><label className="form-label" htmlFor="interval">Waypoint interval <span className="unit">KM</span></label><input id="interval" type="number" min="0.000001" max="100" step="any" value={interval} onChange={e => {changeConfig(); setIntervalValue(e.target.value);}} aria-describedby="interval-help"/><p className="field-help" id="interval-help">Greater than 0 and at most 100 km.</p></div>
             <div className="form-field full-span"><label className="form-label" htmlFor="method">Distance calculation</label><select id="method" value={method} onChange={e => {changeConfig(); setMethod(e.target.value as DistanceMethod);}}><option value="auto">Automatic — recommended</option><option value="geodesic">Geodesic</option><option value="haversine">Haversine</option></select><p className="field-help">Automatic selection delegates algorithm selection to the existing GPX engine.</p></div>
+            <div className="form-field full-span"><label className="confirm-control"><input type="checkbox" checked={reverseGeocode} onChange={e => {changeConfig(); setReverseGeocode(e.target.checked);}} aria-describedby="geocode-help"/><span>Reverse-geocode waypoint coordinates (online)</span></label><p className="field-help" id="geocode-help">{GEOCODING_NOTICE}</p></div>
           </div>
           <div className="button-row"><button className="secondary-button" onClick={() => navigate(0)}>← Back</button><button className="primary-button" onClick={submitConfiguration}>Continue <span aria-hidden="true">→</span></button></div>
         </div>}
 
         {stage === 2 && analysis && <div className="stage-content">
           <h3 className="section-title">GENERATION PARAMETERS</h3>
-          <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div></dl>
-          <p className="notice-band">No download will start at generation. The resulting file is inspected during the Review stage.</p>
-          <div className="button-row"><button className="secondary-button" onClick={() => navigate(1)} disabled={busy}>← Back</button><button className="primary-button" onClick={createOutput} disabled={busy}>{busy ? "Generating…" : "Generate waypoints"}<span aria-hidden="true">→</span></button></div>
+          <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method}</dd></div><div><dt>Reverse geocoding</dt><dd>{reverseGeocode ? "On · online" : "Off"}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div></dl>
+          <p className="notice-band">No download will start at generation. The resulting file is inspected during the Review stage.{reverseGeocode ? " Reverse geocoding adds at least 1 second per waypoint." : ""}</p>
+          <div className="button-row"><button className="secondary-button" onClick={() => navigate(1)} disabled={busy}>← Back</button><button className="primary-button" onClick={createOutput} disabled={busy}>{busy ? (reverseGeocode ? "Generating and geocoding…" : "Generating…") : "Generate waypoints"}<span aria-hidden="true">→</span></button></div>
         </div>}
 
         {stage === 3 && output && <div className="stage-content">
           <div className="metric-grid"><div className="metric"><span>Generated waypoints</span><strong>{output.count.toLocaleString()}</strong><small>GPX marker elements</small></div><div className="metric"><span>Original track points</span><strong>{analysis?.total_points.toLocaleString()}</strong><small>source file</small></div><div className="metric"><span>Output track points</span><strong>{output.trackPoints.toLocaleString()}</strong><small>count verified</small></div></div>
+          {output.geocoding && <p className="field-help">Reverse geocoding: {describeGeocoding(output.geocoding)}.</p>}
           <h3 className="section-title">GENERATED MARKERS</h3>
           <ol className="marker-list">{output.waypointNames.slice(0, 15).map((name, index) => <li key={`${index}-${name}`}><span className="marker-index">{String(index+1).padStart(2,"0")}</span><span>{name}</span></li>)}</ol>
           {output.count > 15 && <p className="field-help">Showing first 15 of {output.count} waypoints. Full marker data is contained in the GPX export.</p>}

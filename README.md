@@ -23,6 +23,7 @@ This makes the workflow suitable for trail planning, route review, and creating 
   - highest point
   - lowest point
   - halfway point
+- Optionally append Nominatim place names to waypoint descriptions (reverse geocoding, off by default)
 - Download the enriched GPX file directly from the browser
 - Expose the same functionality through a REST API for scripting or integration
 
@@ -100,7 +101,8 @@ The frontend will be available at http://localhost:5173.
    - `auto` — recommended default
    - `geodesic` — more accurate geodesic approximation
    - `haversine` — faster approximate spherical calculation
-6. Click “Generate and download”.
+6. Optionally enable reverse geocoding to add place names to the waypoint descriptions (online; at least 1 second per waypoint).
+7. Click “Generate and download”.
 
 The application will download a new GPX file with additional waypoints based on the selected interval.
 
@@ -141,6 +143,32 @@ curl -X POST \
   --output lcst_waypoints.gpx
 ```
 
+### Reverse geocoding (optional)
+
+Set `reverse_geocode=true` to append a place name from a Nominatim server to each generated waypoint's `<desc>`, for example `Trail Head — El Crucero, Managua, Nicaragua`. It is off by default and makes no network request unless enabled.
+
+```bash
+curl -X POST \
+  -F "file=@trail.gpx" \
+  -F "trail_prefix=LCST" \
+  -F "step_size=1" \
+  -F "reverse_geocode=true" \
+  http://localhost:8000/v1/gpx/generate-waypoints \
+  --output lcst_waypoints.gpx
+```
+
+Behaviour:
+
+- One request per distinct waypoint coordinate, at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
+- Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required, redirects are refused and responses over 64 KiB are rejected.
+- Successful answers are cached in memory (LRU); failures are not cached.
+- A waypoint whose place cannot be resolved keeps its original description; geocoding failures never fail the request.
+- At most `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` waypoints are geocoded, and none once `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` has elapsed; the rest are counted as skipped.
+
+Response headers: `X-Reverse-Geocoding` (`on`/`off`) and, when on, `X-Geocoded-Resolved`, `X-Geocoded-Unresolved` and `X-Geocoded-Skipped`.
+
+Place names are © OpenStreetMap contributors, available under the ODbL. Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) before using the public server; for heavier use, point `TRAILONE_REVERSE_GEOCODE_URL` at your own instance.
+
 ### Calculate distance between two points
 
 ```bash
@@ -177,6 +205,20 @@ Useful settings include:
 - `TRAILONE_MAX_UPLOAD_SIZE_BYTES`
 - `TRAILONE_MAX_POINTS`
 
+Reverse geocoding settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRAILONE_REVERSE_GEOCODE_URL` | `https://nominatim.openstreetmap.org/reverse` | Nominatim `/reverse` endpoint (HTTPS only) |
+| `TRAILONE_REVERSE_GEOCODE_USER_AGENT` | `TrailOne-GPX-Platform/1.0 (+https://github.com/nestrada88/trailone-platform)` | Identifying User-Agent required by Nominatim |
+| `TRAILONE_REVERSE_GEOCODE_ACCEPT_LANGUAGE` | empty | Optional `Accept-Language`, for example `es` |
+| `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S` | `10` | Per-request timeout |
+| `TRAILONE_REVERSE_GEOCODE_MIN_INTERVAL_S` | `1.0` | Minimum time between requests (never below 1.0 for the public server) |
+| `TRAILONE_REVERSE_GEOCODE_MAX_ATTEMPTS` | `3` | Attempts per coordinate (1–5) |
+| `TRAILONE_REVERSE_GEOCODE_CACHE_SIZE` | `2048` | In-memory cache entries (0 disables) |
+| `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` | `200` | Waypoints geocoded per request |
+| `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` | `240` | Geocoding time per request; keep below the nginx `proxy_read_timeout` (300 s) |
+
 Example:
 
 ```bash
@@ -191,6 +233,7 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 - the original route geometry preserved from the uploaded GPX
 - new waypoint entries inserted at the requested interval distance
 - markers for the trail head, trail end, highest point, lowest point, and halfway point
+- when reverse geocoding is enabled, a place name appended to each resolved waypoint description
 
 ## Troubleshooting
 

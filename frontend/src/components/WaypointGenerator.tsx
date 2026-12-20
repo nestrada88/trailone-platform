@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DistanceMethod, generateWaypoints } from "../api/client";
+import { DistanceMethod, GEOCODING_NOTICE, describeGeocoding, generateWaypoints } from "../api/client";
 
 function triggerDownload(blob: Blob, filename: string) {
   const objectUrl = URL.createObjectURL(blob);
@@ -15,6 +15,7 @@ export default function WaypointGenerator() {
   const [trailPrefix, setTrailPrefix] = useState("TRK");
   const [stepSize, setStepSize] = useState(1);
   const [distanceMethod, setDistanceMethod] = useState<DistanceMethod>("auto");
+  const [reverseGeocode, setReverseGeocode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -30,13 +31,13 @@ export default function WaypointGenerator() {
     setMessage("");
 
     try {
-      const payload = await generateWaypoints(file, trailPrefix, stepSize, distanceMethod);
+      const payload = await generateWaypoints(file, trailPrefix, stepSize, distanceMethod, reverseGeocode);
       const filename = payload.filename ?? "generated_waypoints.gpx";
       triggerDownload(payload.blob, filename);
       setMessage(
         `Generated waypoint GPX downloaded as ${filename}${
           payload.generatedCount ? ` (${payload.generatedCount} waypoints)` : ""
-        }.`
+        }.${payload.geocoding ? ` Reverse geocoding: ${describeGeocoding(payload.geocoding)}.` : ""}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Waypoint generation failed.");
@@ -94,11 +95,21 @@ export default function WaypointGenerator() {
             <option value="haversine">haversine</option>
           </select>
         </label>
+
+        <label className="field">
+          <span>Reverse geocoding (online)</span>
+          <input
+            type="checkbox"
+            checked={reverseGeocode}
+            onChange={(event) => setReverseGeocode(event.target.checked)}
+          />
+          <small>{GEOCODING_NOTICE}</small>
+        </label>
       </div>
 
       <div className="actions">
         <button className="button" onClick={onGenerate} disabled={busy}>
-          {busy ? "Generating..." : "Generate and download"}
+          {busy ? (reverseGeocode ? "Generating and geocoding..." : "Generating...") : "Generate and download"}
         </button>
       </div>
 

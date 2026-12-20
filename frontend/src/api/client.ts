@@ -68,17 +68,45 @@ export async function analyzeGpx(file: File): Promise<AnalyzeResponse> {
   return response.json();
 }
 
+export interface GeocodingSummary {
+  resolved: number;
+  unresolved: number;
+  skipped: number;
+}
+
+export const GEOCODING_NOTICE =
+  "Place names come from OpenStreetMap Nominatim (at least 1 second per waypoint) and are appended to each waypoint description. Data © OpenStreetMap contributors, ODbL.";
+
+function readCount(response: Response, header: string): number {
+  const value = Number(response.headers.get(header));
+  return Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+export function describeGeocoding(summary: GeocodingSummary): string {
+  const parts = [`${summary.resolved} place name(s) added`];
+  if (summary.unresolved) parts.push(`${summary.unresolved} unresolved`);
+  if (summary.skipped) parts.push(`${summary.skipped} skipped (waypoint or time limit)`);
+  return parts.join(", ");
+}
+
 export async function generateWaypoints(
   file: File,
   trailPrefix: string,
   stepSize: number,
-  distanceMethod: DistanceMethod = "auto"
-): Promise<{ blob: Blob; filename: string | null; generatedCount: string | null }> {
+  distanceMethod: DistanceMethod = "auto",
+  reverseGeocode = false
+): Promise<{
+  blob: Blob;
+  filename: string | null;
+  generatedCount: string | null;
+  geocoding: GeocodingSummary | null;
+}> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("trail_prefix", trailPrefix);
   formData.append("step_size", String(stepSize));
   formData.append("distance_method", distanceMethod);
+  formData.append("reverse_geocode", reverseGeocode ? "true" : "false");
 
   const response = await fetch(`${API_BASE}/generate-waypoints`, {
     method: "POST",
@@ -91,7 +119,15 @@ export async function generateWaypoints(
   return {
     blob: await response.blob(),
     filename: filenameMatch?.[1] ?? null,
-    generatedCount: response.headers.get("X-Waypoints-Generated")
+    generatedCount: response.headers.get("X-Waypoints-Generated"),
+    geocoding:
+      response.headers.get("X-Reverse-Geocoding") === "on"
+        ? {
+            resolved: readCount(response, "X-Geocoded-Resolved"),
+            unresolved: readCount(response, "X-Geocoded-Unresolved"),
+            skipped: readCount(response, "X-Geocoded-Skipped")
+          }
+        : null
   };
 }
 
