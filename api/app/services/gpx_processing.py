@@ -77,6 +77,7 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
         raise GPXProcessingError('GPX file contains no <trk> elements.')
 
     all_points = []
+    segments = []  # non-empty segments in document order; gaps lie between them
     track_count = len(gpx.tracks)
     segment_count = 0
 
@@ -93,6 +94,7 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
                     raise GPXProcessingError('Track segment contains no <trkpt> elements.')
                 continue
             all_points.extend(segment.points)
+            segments.append(list(segment.points))
 
     if not all_points:
         raise GPXProcessingError('No valid track points found in GPX file.')
@@ -114,37 +116,41 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
 
     return {
         'points': all_points,
+        'segment_points': segments,
         'tracks': track_count,
         'segments': segment_count,
         'total_points': len(all_points),
     }
 
 
-def compute_elevation_statistics(trackpoints) -> dict:
+def compute_elevation_statistics(trackpoints, segments=None) -> dict:
+    """Ascent/descent are summed within segments only; the gap between segments is skipped."""
+    if segments is None:
+        segments = [trackpoints]
     total_ascent = 0.0
     total_descent = 0.0
     max_elevation = None
     min_elevation = None
-    prev_elevation = None
+    for segment_points in segments:
+        prev_elevation = None  # no ascent/descent across a segment gap
+        for point in segment_points:
+            elevation = getattr(point, 'elevation', None)
+            if elevation is None:
+                continue
 
-    for point in trackpoints:
-        elevation = getattr(point, 'elevation', None)
-        if elevation is None:
-            continue
+            if max_elevation is None or elevation > max_elevation:
+                max_elevation = elevation
+            if min_elevation is None or elevation < min_elevation:
+                min_elevation = elevation
 
-        if max_elevation is None or elevation > max_elevation:
-            max_elevation = elevation
-        if min_elevation is None or elevation < min_elevation:
-            min_elevation = elevation
+            if prev_elevation is not None:
+                delta = elevation - prev_elevation
+                if delta > 0:
+                    total_ascent += delta
+                elif delta < 0:
+                    total_descent += abs(delta)
 
-        if prev_elevation is not None:
-            delta = elevation - prev_elevation
-            if delta > 0:
-                total_ascent += delta
-            elif delta < 0:
-                total_descent += abs(delta)
-
-        prev_elevation = elevation
+            prev_elevation = elevation
 
     if max_elevation is None or min_elevation is None:
         raise GPXProcessingError('Elevation statistics cannot be computed: no elevation data found.')
@@ -225,10 +231,24 @@ def create_waypoint(*args):
     )
 
 
-def generate_waypoints(points, prefix: str, step_size: float, distance_method: str = 'auto'):
+def generate_waypoints(points, prefix: str, step_size: float, distance_method: str = 'auto', segments=None):
+    """Generate markers along the track.
+
+    ``segments`` (lists of points, in order) marks the gaps in the track: the gap
+    between the end of one segment and the start of the next is not distance, and
+    markers keep counting across it. Without ``segments`` the points form one segment.
+    """
     waypoints = []
     if not points or len(points) < 2:
         return waypoints
+    if segments is None:
+        segments = [points]
+    # Consecutive point pairs inside each segment; no pair spans a gap.
+    pairs = [
+        (segment_points[i - 1], segment_points[i])
+        for segment_points in segments
+        for i in range(1, len(segment_points))
+    ]
 
     def interpolate_point(p1, p2, fraction):
         lat = p1.latitude + fraction * (p2.latitude - p1.latitude)
@@ -245,14 +265,15 @@ def generate_waypoints(points, prefix: str, step_size: float, distance_method: s
     lowest_point = start
     dataset_size = len(points)
 
+    for point in points[1:]:
+        if (point.elevation or 0) > (highest_point.elevation or 0):
+            highest_point = point
+        if (point.elevation or 0) < (lowest_point.elevation or 0):
+            lowest_point = point
+
     segment_distances = []
-    for index in range(1, dataset_size):
-        distance, _ = calculate_3d_distance(
-            points[index - 1],
-            points[index],
-            distance_method,
-            dataset_size=dataset_size,
-        )
+    for p1, p2 in pairs:
+        distance, _ = calculate_3d_distance(p1, p2, distance_method, dataset_size=dataset_size)
         segment_distances.append(distance)
 
     cumulative_distance = 0.0
@@ -262,16 +283,7 @@ def generate_waypoints(points, prefix: str, step_size: float, distance_method: s
     next_marker_distance = step_meters
     halfway_added = False
 
-    for index in range(1, dataset_size):
-        p1 = points[index - 1]
-        p2 = points[index]
-        segment_distance = segment_distances[index - 1]
-
-        if (p2.elevation or 0) > (highest_point.elevation or 0):
-            highest_point = p2
-        if (p2.elevation or 0) < (lowest_point.elevation or 0):
-            lowest_point = p2
-
+    for (p1, p2), segment_distance in zip(pairs, segment_distances):
         while cumulative_distance + segment_distance >= next_marker_distance:
             distance_into_segment = next_marker_distance - cumulative_distance
             if segment_distance == 0:
@@ -587,7 +599,7 @@ def build_enriched_gpx_bytes(original_gpx, waypoints) -> bytes:
 def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
     gpx = parse_gpx_bytes(content)
     parsed = parse_gpx_file(gpx, strict=True, max_points=max_points)
-    elevation_stats = compute_elevation_statistics(parsed['points'])
+    elevation_stats = compute_elevation_statistics(parsed['points'], parsed['segment_points'])
     return {
         'gpx': gpx,
         'parsed': parsed,

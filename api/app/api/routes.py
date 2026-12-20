@@ -133,6 +133,7 @@ async def generate_waypoints_endpoint(
             trail_prefix,
             step_size,
             distance_method=distance_method,
+            segments=parsed['segment_points'],
         )
         summary = None
         if geocoder is not None:
