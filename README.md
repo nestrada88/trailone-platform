@@ -195,7 +195,7 @@ Limits:
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
 - maximum track points: 200,000
 
-The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The nginx proxy in [frontend/nginx.conf](frontend/nginx.conf) allows request bodies of up to 21 MiB (`client_max_body_size 21m`) to leave room for multipart encoding; if you raise the API limit, raise that value too, or uploads through the web interface fail with HTTP 413.
+The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it. If you raise the file limit, raise both body limits too, or uploads fail with HTTP 413.
 
 ## Configuration
 
@@ -208,6 +208,7 @@ Useful settings include:
 - `TRAILONE_DEBUG`
 - `TRAILONE_LOG_LEVEL`
 - `TRAILONE_MAX_UPLOAD_SIZE_BYTES`
+- `TRAILONE_MAX_REQUEST_BODY_BYTES` (default 22020096, 21 MiB; keep equal to nginx `client_max_body_size`)
 - `TRAILONE_MAX_POINTS`
 
 Reverse geocoding settings:
@@ -250,4 +251,4 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 ## Notes
 
 - The frontend proxies `/v1/*` requests to the API over the Docker network, so browser requests do not need manual CORS configuration.
-- The API remains directly accessible on port `8000` for debugging and direct integration use.
+- Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.

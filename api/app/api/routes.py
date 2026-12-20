@@ -50,15 +50,24 @@ def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
         return _geocoder
 
 
+_READ_CHUNK_BYTES = 1024 * 1024
+
+
 async def _read_upload(upload: UploadFile, settings: Settings) -> bytes:
-    content = await upload.read()
-    if not content:
+    # Read in chunks so memory never holds more than the limit plus one chunk.
+    limit = settings.max_upload_size_bytes
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await upload.read(_READ_CHUNK_BYTES):
+        total += len(chunk)
+        if total > limit:
+            raise GPXProcessingError(
+                f'Uploaded GPX file exceeds the configured limit of {limit} bytes.'
+            )
+        chunks.append(chunk)
+    if not total:
         raise GPXProcessingError('Uploaded GPX file is empty.')
-    if len(content) > settings.max_upload_size_bytes:
-        raise GPXProcessingError(
-            f'Uploaded GPX file exceeds the configured limit of {settings.max_upload_size_bytes} bytes.'
-        )
-    return content
+    return b''.join(chunks)
 
 
 @router.get('/health/live', tags=['health'])

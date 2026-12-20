@@ -4,7 +4,9 @@ services:
     container_name: trailone_api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # Loopback only: the browser reaches the API through nginx (port 81), which
+      # enforces the upload limit and timeouts. Port 8000 stays usable on this host.
+      - "127.0.0.1:8000:8000"
 
   frontend:
     build: ./frontend

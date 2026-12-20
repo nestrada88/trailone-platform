@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False)
     log_level: str = Field(default='INFO')
     max_upload_size_bytes: int = Field(default=20 * 1024 * 1024)
+    # Whole request body, refused with 413 before it is read. Leaves 1 MiB for
+    # multipart encoding; keep equal to client_max_body_size in frontend/nginx.conf.
+    max_request_body_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
     max_points: int = Field(default=200_000)
     temp_output_dir: str = Field(default='/tmp')
 
