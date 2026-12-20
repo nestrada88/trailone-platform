@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     reverse_geocode_max_attempts: int = Field(default=3, ge=1, le=5)
     reverse_geocode_cache_size: int = Field(default=2048, ge=0)
     reverse_geocode_max_waypoints: int = Field(default=200, ge=1)
+    # Geocoding requests in progress at once per process; more are refused with 429.
+    reverse_geocode_max_concurrent: int = Field(default=1, ge=1)
     # Must stay below the reverse proxy read timeout (frontend/nginx.conf: 300 s).
     reverse_geocode_time_budget_s: float = Field(default=240.0, gt=0)
 
