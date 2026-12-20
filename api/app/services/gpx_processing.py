@@ -231,6 +231,24 @@ def create_waypoint(*args):
     )
 
 
+def marker_decimals(step_size: float) -> int:
+    """Decimals needed to write every multiple of ``step_size`` exactly (0 for whole km)."""
+    for decimals in range(7):
+        scaled = step_size * 10**decimals
+        if abs(scaled - round(scaled)) < 1e-6:
+            return decimals
+    return 6
+
+
+def marker_label(distance_km: float, decimals: int, prefix: str) -> tuple[str, str]:
+    """Name and description of a distance marker: KM01 for whole km, KM00.5 otherwise."""
+    if decimals == 0:
+        whole = round(distance_km)
+        return f'{prefix}_KM{whole:02d}', f'{whole} km Marker'
+    text = f'{distance_km:0{3 + decimals}.{decimals}f}'
+    return f'{prefix}_KM{text}', f'{distance_km:.{decimals}f} km Marker'
+
+
 def generate_waypoints(
     points,
     prefix: str,
@@ -291,6 +309,7 @@ def generate_waypoints(
     total_distance = sum(segment_distances)
     halfway_distance = total_distance / 2
     step_meters = step_size * 1000
+    decimals = marker_decimals(step_size)
 
     if max_waypoints is not None:
         fixed_count = 4 + (1 if total_distance > 0 else 0)
@@ -307,6 +326,9 @@ def generate_waypoints(
                 f'the maximum is {max_waypoints}. '
                 f'Use a step size of at least {minimum_step_km:.3f} km for this track.'
             )
+    # Marker k sits at k * step, computed directly (repeated addition drifts:
+    # 0.1 + 0.1 + 0.1 = 0.30000000000000004).
+    marker_index = 1
     next_marker_distance = step_meters
     halfway_added = False
 
@@ -317,17 +339,10 @@ def generate_waypoints(
                 break
             fraction = distance_into_segment / segment_distance
             lat, lon, ele = interpolate_point(p1, p2, fraction)
-            marker_distance_km = int(next_marker_distance / 1000)
-            waypoints.append(
-                create_waypoint(
-                    lat,
-                    lon,
-                    ele,
-                    f'{prefix}_KM{marker_distance_km:02d}',
-                    f'{marker_distance_km} km Marker',
-                )
-            )
-            next_marker_distance += step_meters
+            name, description = marker_label(marker_index * step_size, decimals, prefix)
+            waypoints.append(create_waypoint(lat, lon, ele, name, description))
+            marker_index += 1
+            next_marker_distance = marker_index * step_meters
 
         if not halfway_added and cumulative_distance + segment_distance >= halfway_distance:
             distance_into_segment = halfway_distance - cumulative_distance
