@@ -62,6 +62,17 @@ curl -X POST       -F "file=@trail.gpx"       http://localhost:8000/v1/gpx/analy
 curl -X POST       -F "file=@trail.gpx"       -F "trail_prefix=LCST"       -F "step_size=1"       -F "distance_method=auto"       http://localhost:8000/v1/gpx/generate-waypoints       --output lcst_waypoints.gpx
 ```
 
+Add `-F "reverse_geocode=true"` to append Nominatim place names to the waypoint descriptions (off by default). See the root README, section "Reverse geocoding (optional)", for behaviour, response headers and `TRAILONE_REVERSE_GEOCODE_*` settings.
+
+## Tests
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests
+```
+
+The tests use a fake transport and a local HTTP server; they make no external network requests.
+
 ## Production Notes
 
 This bundle includes the following production-oriented changes relative to the CLI:

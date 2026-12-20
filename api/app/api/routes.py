@@ -1,8 +1,11 @@
 
 from __future__ import annotations
 
+import threading
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 import gpxpy.gpx
 
 from app.core.config import Settings, get_settings
@@ -15,8 +18,36 @@ from app.services.gpx_processing import (
     validate_request_inputs,
     build_enriched_gpx_bytes,
 )
+from app.services.reverse_geocoding import (
+    GeocodingSummary,
+    NominatimReverseGeocoder,
+    apply_reverse_geocoding,
+)
 
 router = APIRouter(prefix='/v1/gpx', tags=['gpx'])
+
+_geocoder_lock = threading.Lock()
+_geocoder: NominatimReverseGeocoder | None = None
+
+
+def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
+    """One geocoder per process, so its rate limit and cache are shared by all requests."""
+    global _geocoder
+    with _geocoder_lock:
+        if _geocoder is None:
+            try:
+                _geocoder = NominatimReverseGeocoder(
+                    settings.reverse_geocode_url,
+                    settings.reverse_geocode_user_agent,
+                    timeout_s=settings.reverse_geocode_timeout_s,
+                    min_interval_s=settings.reverse_geocode_min_interval_s,
+                    max_attempts=settings.reverse_geocode_max_attempts,
+                    cache_size=settings.reverse_geocode_cache_size,
+                    accept_language=settings.reverse_geocode_accept_language,
+                )
+            except ValueError as exc:
+                raise GPXProcessingError(f'Reverse geocoding is misconfigured: {exc}') from exc
+        return _geocoder
 
 
 async def _read_upload(upload: UploadFile, settings: Settings) -> bytes:
@@ -83,27 +114,48 @@ async def generate_waypoints_endpoint(
     trail_prefix: str = Form(...),
     step_size: float = Form(...),
     distance_method: str = Form('auto'),
+    reverse_geocode: bool = Form(False),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     content = await _read_upload(file, settings)
-    analysis = analyze_gpx(content, file.filename or 'upload.gpx', settings.max_points)
-    gpx = analysis['gpx']
-    parsed = analysis['parsed']
+    filename = file.filename or 'upload.gpx'
+    geocoder = get_geocoder(settings) if reverse_geocode else None
 
-    validate_request_inputs(gpx, file.filename or 'upload.gpx', trail_prefix, step_size)
-    waypoints = generate_waypoints(
-        parsed['points'],
-        trail_prefix,
-        step_size,
-        distance_method=distance_method,
-    )
-    gpx_bytes = build_enriched_gpx_bytes(gpx, waypoints)
+    def process() -> tuple[bytes, int, GeocodingSummary | None]:
+        # Blocking work (parsing, distances, rate-limited HTTP) runs off the event loop.
+        analysis = analyze_gpx(content, filename, settings.max_points)
+        gpx = analysis['gpx']
+        parsed = analysis['parsed']
+
+        validate_request_inputs(gpx, filename, trail_prefix, step_size)
+        waypoints = generate_waypoints(
+            parsed['points'],
+            trail_prefix,
+            step_size,
+            distance_method=distance_method,
+        )
+        summary = None
+        if geocoder is not None:
+            summary = apply_reverse_geocoding(
+                waypoints,
+                geocoder,
+                max_waypoints=settings.reverse_geocode_max_waypoints,
+                time_budget_s=settings.reverse_geocode_time_budget_s,
+            )
+        return build_enriched_gpx_bytes(gpx, waypoints), len(waypoints), summary
+
+    gpx_bytes, waypoint_count, summary = await run_in_threadpool(process)
     stem = (file.filename or 'trail').rsplit('.', 1)[0]
     output_filename = f'{stem}_{step_size}_wpt.gpx'
     headers = {
         'Content-Disposition': f'attachment; filename="{output_filename}"',
-        'X-Waypoints-Generated': str(len(waypoints)),
+        'X-Waypoints-Generated': str(waypoint_count),
+        'X-Reverse-Geocoding': 'on' if summary is not None else 'off',
     }
+    if summary is not None:
+        headers['X-Geocoded-Resolved'] = str(summary.resolved)
+        headers['X-Geocoded-Unresolved'] = str(summary.unresolved)
+        headers['X-Geocoded-Skipped'] = str(summary.skipped)
     return Response(content=gpx_bytes, media_type='application/gpx+xml', headers=headers)
 
 

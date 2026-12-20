@@ -13,6 +13,20 @@ class Settings(BaseSettings):
     max_points: int = Field(default=200_000)
     temp_output_dir: str = Field(default='/tmp')
 
+    # Opt-in reverse geocoding (Nominatim) of generated waypoints.
+    reverse_geocode_url: str = Field(default='https://nominatim.openstreetmap.org/reverse')
+    reverse_geocode_user_agent: str = Field(
+        default='TrailOne-GPX-Platform/1.0 (+https://github.com/nestrada88/trailone-platform)'
+    )
+    reverse_geocode_accept_language: str = Field(default='')
+    reverse_geocode_timeout_s: float = Field(default=10.0, gt=0, le=60)
+    reverse_geocode_min_interval_s: float = Field(default=1.0, ge=0)
+    reverse_geocode_max_attempts: int = Field(default=3, ge=1, le=5)
+    reverse_geocode_cache_size: int = Field(default=2048, ge=0)
+    reverse_geocode_max_waypoints: int = Field(default=200, ge=1)
+    # Must stay below the reverse proxy read timeout (frontend/nginx.conf: 300 s).
+    reverse_geocode_time_budget_s: float = Field(default=240.0, gt=0)
+
     model_config = SettingsConfigDict(
         env_file='.env',
         env_prefix='TRAILONE_',
