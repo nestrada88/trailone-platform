@@ -448,7 +448,10 @@ def save_gpx_file(
             raise TypeError(f'Waypoint at index {idx} is not GPX waypoint-compatible.')
 
     try:
-        original_xml = original_gpx.to_xml()
+        # The output is always GPX 1.1 (it adds <metadata>, a 1.1-only element), so the
+        # source is serialized as 1.1 too; generated <wpt> elements are built in that
+        # namespace and would otherwise be dropped for GPX 1.0 input.
+        original_xml = original_gpx.to_xml(version='1.1')
         original_root = ET.fromstring(original_xml.encode('utf-8'))
     except Exception as exc:
         raise GPXProcessingError(f'Unable to serialize/parse original GPX object: {exc}') from exc
