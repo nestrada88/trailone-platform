@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 import gpxpy.gpx
@@ -28,6 +28,17 @@ router = APIRouter(prefix='/v1/gpx', tags=['gpx'])
 
 _geocoder_lock = threading.Lock()
 _geocoder: NominatimReverseGeocoder | None = None
+_geocode_slots: threading.BoundedSemaphore | None = None
+GEOCODE_BUSY_RETRY_AFTER_S = 30
+
+
+def get_geocode_slots(settings: Settings) -> threading.BoundedSemaphore:
+    """Process-wide limit on geocoding requests in progress (rate-limited, up to minutes each)."""
+    global _geocode_slots
+    with _geocoder_lock:
+        if _geocode_slots is None:
+            _geocode_slots = threading.BoundedSemaphore(settings.reverse_geocode_max_concurrent)
+        return _geocode_slots
 
 
 def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
@@ -50,15 +61,24 @@ def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
         return _geocoder
 
 
+_READ_CHUNK_BYTES = 1024 * 1024
+
+
 async def _read_upload(upload: UploadFile, settings: Settings) -> bytes:
-    content = await upload.read()
-    if not content:
+    # Read in chunks so memory never holds more than the limit plus one chunk.
+    limit = settings.max_upload_size_bytes
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await upload.read(_READ_CHUNK_BYTES):
+        total += len(chunk)
+        if total > limit:
+            raise GPXProcessingError(
+                f'Uploaded GPX file exceeds the configured limit of {limit} bytes.'
+            )
+        chunks.append(chunk)
+    if not total:
         raise GPXProcessingError('Uploaded GPX file is empty.')
-    if len(content) > settings.max_upload_size_bytes:
-        raise GPXProcessingError(
-            f'Uploaded GPX file exceeds the configured limit of {settings.max_upload_size_bytes} bytes.'
-        )
-    return content
+    return b''.join(chunks)
 
 
 @router.get('/health/live', tags=['health'])
@@ -82,7 +102,10 @@ async def analyze_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     content = await _read_upload(file, settings)
-    analysis = analyze_gpx(content, file.filename or 'upload.gpx', settings.max_points)
+    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
+    analysis = await run_in_threadpool(
+        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+    )
     parsed = analysis['parsed']
     return AnalyzeResponse(
         tracks=parsed['tracks'],
@@ -98,7 +121,10 @@ async def elevation_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     content = await _read_upload(file, settings)
-    analysis = analyze_gpx(content, file.filename or 'upload.gpx', settings.max_points)
+    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
+    analysis = await run_in_threadpool(
+        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+    )
     parsed = analysis['parsed']
     return AnalyzeResponse(
         tracks=parsed['tracks'],
@@ -120,6 +146,16 @@ async def generate_waypoints_endpoint(
     content = await _read_upload(file, settings)
     filename = file.filename or 'upload.gpx'
     geocoder = get_geocoder(settings) if reverse_geocode else None
+    slots = get_geocode_slots(settings) if geocoder is not None else None
+    if slots is not None and not slots.acquire(blocking=False):
+        # Refuse at once instead of queuing on the 1 request/s lock while holding a
+        # thread-pool slot: one client cannot tie up geocoding or the pool.
+        raise HTTPException(
+            status_code=429,
+            detail='A reverse-geocoding request is already running. Try again shortly, '
+            'or generate without reverse geocoding.',
+            headers={'Retry-After': str(GEOCODE_BUSY_RETRY_AFTER_S)},
+        )
 
     def process() -> tuple[bytes, int, GeocodingSummary | None]:
         # Blocking work (parsing, distances, rate-limited HTTP) runs off the event loop.
@@ -133,6 +169,8 @@ async def generate_waypoints_endpoint(
             trail_prefix,
             step_size,
             distance_method=distance_method,
+            segments=parsed['segment_points'],
+            max_waypoints=settings.max_generated_waypoints,
         )
         summary = None
         if geocoder is not None:
@@ -144,7 +182,11 @@ async def generate_waypoints_endpoint(
             )
         return build_enriched_gpx_bytes(gpx, waypoints), len(waypoints), summary
 
-    gpx_bytes, waypoint_count, summary = await run_in_threadpool(process)
+    try:
+        gpx_bytes, waypoint_count, summary = await run_in_threadpool(process)
+    finally:
+        if slots is not None:
+            slots.release()
     stem = (file.filename or 'trail').rsplit('.', 1)[0]
     output_filename = f'{stem}_{step_size}_wpt.gpx'
     headers = {

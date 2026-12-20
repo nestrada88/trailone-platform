@@ -163,6 +163,7 @@ Behaviour:
 - Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required, redirects are refused and responses over 64 KiB are rejected.
 - Successful answers are cached in memory (LRU); failures are not cached.
 - A waypoint whose place cannot be resolved keeps its original description; geocoding failures never fail the request.
+- At most `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` geocoding requests (default 1) run at once per API process; another is refused at once with HTTP 429 and `Retry-After: 30`. Requests without geocoding are not affected.
 - At most `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` waypoints are geocoded, and none once `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` has elapsed; the rest are counted as skipped.
 
 Response headers: `X-Reverse-Geocoding` (`on`/`off`) and, when on, `X-Geocoded-Resolved`, `X-Geocoded-Unresolved` and `X-Geocoded-Skipped`.
@@ -194,8 +195,9 @@ Limits:
 
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
 - maximum track points: 200,000
+- maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
-The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The nginx proxy in [frontend/nginx.conf](frontend/nginx.conf) allows request bodies of up to 21 MiB (`client_max_body_size 21m`) to leave room for multipart encoding; if you raise the API limit, raise that value too, or uploads through the web interface fail with HTTP 413.
+The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it. If you raise the file limit, raise both body limits too, or uploads fail with HTTP 413.
 
 ## Configuration
 
@@ -208,7 +210,9 @@ Useful settings include:
 - `TRAILONE_DEBUG`
 - `TRAILONE_LOG_LEVEL`
 - `TRAILONE_MAX_UPLOAD_SIZE_BYTES`
+- `TRAILONE_MAX_REQUEST_BODY_BYTES` (default 22020096, 21 MiB; keep equal to nginx `client_max_body_size`)
 - `TRAILONE_MAX_POINTS`
+- `TRAILONE_MAX_GENERATED_WAYPOINTS` (default 5000)
 
 Reverse geocoding settings:
 
@@ -222,6 +226,7 @@ Reverse geocoding settings:
 | `TRAILONE_REVERSE_GEOCODE_MAX_ATTEMPTS` | `3` | Attempts per coordinate (1–5) |
 | `TRAILONE_REVERSE_GEOCODE_CACHE_SIZE` | `2048` | In-memory cache entries (0 disables) |
 | `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` | `200` | Waypoints geocoded per request |
+| `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` | `1` | Geocoding requests in progress at once per process; more get HTTP 429 |
 | `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` | `240` | Geocoding time per request; keep below the nginx `proxy_read_timeout` (300 s) |
 
 Example:
@@ -250,4 +255,6 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 ## Notes
 
 - The frontend proxies `/v1/*` requests to the API over the Docker network, so browser requests do not need manual CORS configuration.
-- The API remains directly accessible on port `8000` for debugging and direct integration use.
+- nginx limits `/v1/*` to 60 requests per minute per client address, with bursts of 30; above that it answers HTTP 429. Behind another reverse proxy all clients share that proxy's address, so adjust the `limit_req_zone` key in `frontend/nginx.conf`.
+- The API has no authentication. Do not expose it to untrusted networks without adding one.
+- Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.

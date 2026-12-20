@@ -10,7 +10,12 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False)
     log_level: str = Field(default='INFO')
     max_upload_size_bytes: int = Field(default=20 * 1024 * 1024)
+    # Whole request body, refused with 413 before it is read. Leaves 1 MiB for
+    # multipart encoding; keep equal to client_max_body_size in frontend/nginx.conf.
+    max_request_body_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
     max_points: int = Field(default=200_000)
+    # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
+    max_generated_waypoints: int = Field(default=5000, ge=5)
     temp_output_dir: str = Field(default='/tmp')
 
     # Opt-in reverse geocoding (Nominatim) of generated waypoints.
@@ -24,6 +29,8 @@ class Settings(BaseSettings):
     reverse_geocode_max_attempts: int = Field(default=3, ge=1, le=5)
     reverse_geocode_cache_size: int = Field(default=2048, ge=0)
     reverse_geocode_max_waypoints: int = Field(default=200, ge=1)
+    # Geocoding requests in progress at once per process; more are refused with 429.
+    reverse_geocode_max_concurrent: int = Field(default=1, ge=1)
     # Must stay below the reverse proxy read timeout (frontend/nginx.conf: 300 s).
     reverse_geocode_time_budget_s: float = Field(default=240.0, gt=0)
 
