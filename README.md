@@ -203,6 +203,8 @@ The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request bod
 
 The backend uses environment variables with the `TRAILONE_` prefix. The defaults are defined in [api/app/core/config.py](api/app/core/config.py).
 
+Settings are read once when the API process starts (all of them, including the reverse-geocoding ones); restart the API after changing any value.
+
 Useful settings include:
 
 - `TRAILONE_APP_NAME`
