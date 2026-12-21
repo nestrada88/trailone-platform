@@ -89,6 +89,20 @@ export function describeGeocoding(summary: GeocodingSummary): string {
   return parts.join(", ");
 }
 
+/** Real name from filename* (RFC 6266, UTF-8), else the ASCII filename= fallback. */
+export function filenameFromDisposition(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const extended = disposition.match(/filename\*=UTF-8''([^;\s]+)/i);
+  if (extended) {
+    try {
+      return decodeURIComponent(extended[1]);
+    } catch {
+      // malformed percent-encoding: use the fallback below
+    }
+  }
+  return disposition.match(/filename="([^"]+)"/)?.[1] ?? null;
+}
+
 export async function generateWaypoints(
   file: File,
   trailPrefix: string,
@@ -115,10 +129,10 @@ export async function generateWaypoints(
 
   await ensureOk(response);
   const disposition = response.headers.get("Content-Disposition");
-  const filenameMatch = disposition?.match(/filename="([^"]+)"/);
+  const filename = filenameFromDisposition(disposition);
   return {
     blob: await response.blob(),
-    filename: filenameMatch?.[1] ?? null,
+    filename,
     generatedCount: response.headers.get("X-Waypoints-Generated"),
     geocoding:
       response.headers.get("X-Reverse-Geocoding") === "on"

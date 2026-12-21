@@ -1,7 +1,10 @@
 
 from __future__ import annotations
 
+import re
 import threading
+import unicodedata
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -62,6 +65,26 @@ def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
 
 
 _READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _download_names(upload_name: str | None, step_size: float) -> tuple[str, str]:
+    """Real output name and its ASCII fallback for Content-Disposition."""
+    base = (upload_name or '').replace('\\', '/').rsplit('/', 1)[-1]  # drop any client path
+    stem = base.rsplit('.', 1)[0] if '.' in base else base
+    if not stem.strip():
+        stem = 'trail'
+    ascii_stem = unicodedata.normalize('NFKD', stem).encode('ascii', 'ignore').decode('ascii')
+    ascii_stem = re.sub(r'[^A-Za-z0-9._ -]', '_', ascii_stem).strip()
+    if not re.search(r'[A-Za-z0-9]', ascii_stem):
+        ascii_stem = 'trail'
+    return f'{stem}_{step_size}_wpt.gpx', f'{ascii_stem}_{step_size}_wpt.gpx'
+
+
+def _content_disposition(upload_name: str | None, step_size: float) -> str:
+    # HTTP header values must be ASCII: the real name travels UTF-8 and
+    # percent-encoded in filename* (RFC 6266/5987); filename= is the fallback.
+    real_name, fallback = _download_names(upload_name, step_size)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(real_name, safe='')}"
 
 
 async def _read_upload(upload: UploadFile, settings: Settings) -> bytes:
@@ -187,10 +210,8 @@ async def generate_waypoints_endpoint(
     finally:
         if slots is not None:
             slots.release()
-    stem = (file.filename or 'trail').rsplit('.', 1)[0]
-    output_filename = f'{stem}_{step_size}_wpt.gpx'
     headers = {
-        'Content-Disposition': f'attachment; filename="{output_filename}"',
+        'Content-Disposition': _content_disposition(file.filename, step_size),
         'X-Waypoints-Generated': str(waypoint_count),
         'X-Reverse-Geocoding': 'on' if summary is not None else 'off',
     }
