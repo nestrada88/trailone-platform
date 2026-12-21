@@ -1,13 +1,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import re
 import threading
+from collections.abc import AsyncIterator
 import unicodedata
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 import gpxpy.gpx
 
@@ -189,8 +193,101 @@ async def elevation_endpoint(
     )
 
 
+_LOGGER = logging.getLogger(__name__)
+NDJSON = 'application/x-ndjson'
+
+
+def _event(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n'
+
+
+def progress_stream(
+    gpx,
+    waypoints: list,
+    geocoder: NominatimReverseGeocoder | None,
+    slots: threading.BoundedSemaphore | None,
+    *,
+    max_waypoints: int,
+    time_budget_s: float,
+    filename: str,
+) -> AsyncIterator[bytes]:
+    """Start the lookup and output phase of generate-waypoints; return its NDJSON events.
+
+    Events: ``start`` (planned lookups), one ``progress`` per lookup, then ``result``
+    (the GPX and counts) or ``error``. The work runs in a dedicated thread, started
+    here and not on first iteration, so it always runs to the end and always
+    releases the geocoding slot, even if the response body is never read. The
+    thread feeds the event loop in order. When the client disconnects, Starlette
+    closes the returned iterator, which makes the thread stop before its next lookup.
+    Must be called from the event loop.
+    """
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    stop = threading.Event()
+    total = min(len(waypoints), max_waypoints) if geocoder is not None else 0
+
+    def emit(payload: dict | None) -> None:
+        if stop.is_set():
+            return  # the client is gone: nobody reads further events
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, payload)
+        except RuntimeError:
+            pass  # event loop closed (shutdown): nobody is listening
+
+    def work() -> None:
+        try:
+            summary = None
+            if geocoder is not None:
+                summary = apply_reverse_geocoding(
+                    waypoints,
+                    geocoder,
+                    max_waypoints=max_waypoints,
+                    time_budget_s=time_budget_s,
+                    on_progress=lambda done, planned, s: emit({
+                        'type': 'progress', 'done': done, 'total': planned,
+                        'resolved': s.resolved, 'unresolved': s.unresolved,
+                    }),
+                    should_stop=stop.is_set,
+                )
+            if stop.is_set():
+                return  # client gone: nobody will read the result
+            gpx_text = build_enriched_gpx_bytes(gpx, waypoints).decode('utf-8')
+            emit({
+                'type': 'result',
+                'filename': filename,
+                'waypoints_generated': len(waypoints),
+                'reverse_geocoding': 'on' if summary is not None else 'off',
+                'geocoding': None if summary is None else {
+                    'resolved': summary.resolved,
+                    'unresolved': summary.unresolved,
+                    'skipped': summary.skipped,
+                },
+                'gpx': gpx_text,
+            })
+        except Exception:
+            _LOGGER.exception('Waypoint generation failed while streaming')
+            emit({'type': 'error', 'detail': 'Internal server error.'})
+        finally:
+            if slots is not None:
+                slots.release()
+            emit(None)  # end of stream
+
+    threading.Thread(target=work, name='geocoding-stream', daemon=True).start()
+
+    async def events() -> AsyncIterator[bytes]:
+        try:
+            yield _event({'type': 'start', 'total': total})
+            while (payload := await queue.get()) is not None:
+                yield _event(payload)
+        finally:
+            stop.set()
+
+    return events()
+
+
 @router.post('/generate-waypoints')
 async def generate_waypoints_endpoint(
+    request: Request,
     file: UploadFile = File(...),
     trail_prefix: str = Form(...),
     step_size: float = Form(...),
@@ -212,12 +309,11 @@ async def generate_waypoints_endpoint(
             headers={'Retry-After': str(GEOCODE_BUSY_RETRY_AFTER_S)},
         )
 
-    def process() -> tuple[bytes, int, GeocodingSummary | None]:
-        # Blocking work (parsing, distances, rate-limited HTTP) runs off the event loop.
+    def prepare():
+        # Blocking work (parsing, distances) runs off the event loop.
         analysis = analyze_bounded(content, filename, settings)
         gpx = analysis['gpx']
         parsed = analysis['parsed']
-
         validate_request_inputs(gpx, filename, trail_prefix, step_size)
         waypoints = generate_waypoints(
             parsed['points'],
@@ -227,14 +323,42 @@ async def generate_waypoints_endpoint(
             segments=parsed['segment_points'],
             max_waypoints=settings.max_generated_waypoints,
         )
-        summary = None
-        if geocoder is not None:
-            summary = apply_reverse_geocoding(
-                waypoints,
-                geocoder,
+        return gpx, waypoints
+
+    def geocode(waypoints) -> GeocodingSummary | None:
+        if geocoder is None:
+            return None
+        return apply_reverse_geocoding(
+            waypoints,
+            geocoder,
+            max_waypoints=settings.reverse_geocode_max_waypoints,
+            time_budget_s=settings.reverse_geocode_time_budget_s,
+        )
+
+    if NDJSON in request.headers.get('accept', '').lower():
+        # Streaming mode: errors in parsing, validation or generation are still
+        # ordinary HTTP errors; only the lookup and output phase streams.
+        try:
+            gpx, waypoints = await run_in_threadpool(prepare)
+        except BaseException:
+            if slots is not None:
+                slots.release()
+            raise
+        real_name, _ = _download_names(file.filename, step_size)
+        return StreamingResponse(
+            progress_stream(
+                gpx, waypoints, geocoder, slots,
                 max_waypoints=settings.reverse_geocode_max_waypoints,
                 time_budget_s=settings.reverse_geocode_time_budget_s,
-            )
+                filename=real_name,
+            ),
+            media_type=NDJSON,
+            headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store'},
+        )
+
+    def process() -> tuple[bytes, int, GeocodingSummary | None]:
+        gpx, waypoints = prepare()
+        summary = geocode(waypoints)
         return build_enriched_gpx_bytes(gpx, waypoints), len(waypoints), summary
 
     try:
