@@ -32,6 +32,32 @@ router = APIRouter(prefix='/v1/gpx', tags=['gpx'])
 _geocoder_lock = threading.Lock()
 _geocoder: NominatimReverseGeocoder | None = None
 _geocode_slots: threading.BoundedSemaphore | None = None
+_parse_slots: threading.BoundedSemaphore | None = None
+PARSE_BUSY_RETRY_AFTER_S = 10
+
+
+def get_parse_slots(settings: Settings) -> threading.BoundedSemaphore:
+    """Process-wide limit on GPX parses running at once (memory-bound work)."""
+    global _parse_slots
+    with _geocoder_lock:
+        if _parse_slots is None:
+            _parse_slots = threading.BoundedSemaphore(settings.max_concurrent_parses)
+        return _parse_slots
+
+
+def analyze_bounded(content: bytes, filename: str, settings: Settings) -> dict:
+    """analyze_gpx under the parse limit; runs in the thread pool."""
+    slots = get_parse_slots(settings)
+    if not slots.acquire(timeout=settings.parse_wait_timeout_s):
+        raise HTTPException(
+            status_code=503,
+            detail='The server is busy processing other GPX files. Try again shortly.',
+            headers={'Retry-After': str(PARSE_BUSY_RETRY_AFTER_S)},
+        )
+    try:
+        return analyze_gpx(content, filename, settings.max_points)
+    finally:
+        slots.release()
 GEOCODE_BUSY_RETRY_AFTER_S = 30
 
 
@@ -127,7 +153,7 @@ async def analyze_endpoint(
     content = await _read_upload(file, settings)
     # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
     analysis = await run_in_threadpool(
-        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+        analyze_bounded, content, file.filename or 'upload.gpx', settings
     )
     parsed = analysis['parsed']
     return AnalyzeResponse(
@@ -152,7 +178,7 @@ async def elevation_endpoint(
     content = await _read_upload(file, settings)
     # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
     analysis = await run_in_threadpool(
-        analyze_gpx, content, file.filename or 'upload.gpx', settings.max_points
+        analyze_bounded, content, file.filename or 'upload.gpx', settings
     )
     parsed = analysis['parsed']
     return AnalyzeResponse(
@@ -188,7 +214,7 @@ async def generate_waypoints_endpoint(
 
     def process() -> tuple[bytes, int, GeocodingSummary | None]:
         # Blocking work (parsing, distances, rate-limited HTTP) runs off the event loop.
-        analysis = analyze_gpx(content, filename, settings.max_points)
+        analysis = analyze_bounded(content, filename, settings)
         gpx = analysis['gpx']
         parsed = analysis['parsed']
 

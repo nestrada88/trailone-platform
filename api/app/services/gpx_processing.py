@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
+from xml.parsers import expat
 
 import gpxpy
 import gpxpy.gpx
@@ -60,6 +61,45 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
     if not any(len(segment.points) >= 2 for segment in segments):
         raise GPXProcessingError('GPX track must contain at least two points in one segment.')
     # Coordinates and elevation of every point are checked by parse_gpx_file(strict=True).
+
+
+_COUNT_CHUNK_BYTES = 1024 * 1024
+
+
+class _TooManyPoints(Exception):
+    pass
+
+
+def count_track_points(content: bytes, max_points: int) -> int:
+    """Count <trkpt> elements with a streaming expat pass, before the full parse.
+
+    The full gpxpy parse holds every point in memory (about 35x the file size for
+    minimal points), and the point limit can only be checked after it. This pass
+    keeps memory constant, counts only real trkpt elements in any namespace or
+    prefix (not text in comments or CDATA), and stops as soon as the limit is passed.
+    """
+    count = 0
+
+    def start(name, _attributes):
+        nonlocal count
+        if name == 'trkpt' or name.endswith(' trkpt'):
+            count += 1
+            if count > max_points:
+                raise _TooManyPoints
+
+    parser = expat.ParserCreate(namespace_separator=' ')
+    parser.StartElementHandler = start
+    try:
+        for offset in range(0, len(content), _COUNT_CHUNK_BYTES):
+            parser.Parse(content[offset:offset + _COUNT_CHUNK_BYTES], False)
+        parser.Parse(b'', True)
+    except _TooManyPoints:
+        raise GPXProcessingError(
+            f'GPX file contains more than {max_points} points. Maximum allowed is {max_points}.'
+        ) from None
+    except expat.ExpatError as exc:
+        raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
+    return count
 
 
 def parse_gpx_bytes(content: bytes):
@@ -660,6 +700,7 @@ def build_enriched_gpx_bytes(original_gpx, waypoints) -> bytes:
 
 def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
     require_gpx_extension(filename)
+    count_track_points(content, max_points)  # refuse oversized files before the full parse
     gpx = parse_gpx_bytes(content)
     parsed = parse_gpx_file(gpx, strict=True, max_points=max_points)
     elevation_stats = compute_elevation_statistics(parsed['points'], parsed['segment_points'])

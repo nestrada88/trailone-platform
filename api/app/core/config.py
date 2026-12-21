@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     max_points: int = Field(default=200_000)
     # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
     max_generated_waypoints: int = Field(default=5000, ge=5)
+    # GPX parses running at once per process (a 200,000-point file needs about
+    # 240 MB while parsing); further requests wait up to parse_wait_timeout_s,
+    # then get 503.
+    max_concurrent_parses: int = Field(default=2, ge=1)
+    parse_wait_timeout_s: float = Field(default=30, gt=0)
 
     # Opt-in reverse geocoding (Nominatim) of generated waypoints.
     reverse_geocode_url: str = Field(default='https://nominatim.openstreetmap.org/reverse')
