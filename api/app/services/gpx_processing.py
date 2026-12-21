@@ -530,30 +530,59 @@ def save_gpx_file(
     now_utc = _require_datetime_utc(metadata_time or datetime.now(timezone.utc))
     year_utc = int(copyright_year or now_utc.year)
 
+    # Generic tool and brand terms only: nothing about a place or series, which
+    # would be wrong for most tracks.
     default_keywords = [
         'Trail One', 'Solo Hiking', 'GPX', 'GPX 1.1', 'hiking trail',
         'waypoint generation', 'trailhead', 'trail end', 'halfway point',
         'cumulative distance markers', '3D distance', 'geodesic', 'haversine',
         'elevation', 'route analysis', 'trail navigation', 'outdoor navigation',
-        'mountain trail', 'volcanic hiking', 'LCST', 'Nicaragua', 'TrailOne Hiking Series',
     ]
-    keywords = list(metadata_keywords) if metadata_keywords else default_keywords
-    keywords_text = ', '.join(dict.fromkeys(k.strip() for k in keywords if str(k).strip()))
     bounds = _compute_bounds(original_root, waypoints, gpx_ns)
+
+    # The uploaded file's own metadata is kept element by element; Trail One
+    # defaults fill only what it lacks. Trail One stays as creator and as a link.
+    existing_metadata = original_root.find(_qname(gpx_ns, 'metadata'))
+
+    def _source(tag: str) -> ET.Element | None:
+        if existing_metadata is None:
+            return None
+        element = existing_metadata.find(_qname(gpx_ns, tag))
+        if element is not None and tag in ('name', 'desc', 'keywords') and not (element.text or '').strip():
+            return None
+        return element
+
+    source_keywords = []
+    if _source('keywords') is not None:
+        source_keywords = _source('keywords').text.split(',')
+    keywords = source_keywords + list(metadata_keywords or default_keywords)
+    keywords_text = ', '.join(dict.fromkeys(k.strip() for k in keywords if str(k).strip()))
 
     final_root = ET.Element(_qname(gpx_ns, 'gpx'), {'version': '1.1', 'creator': creator})
     metadata_el = ET.SubElement(final_root, _qname(gpx_ns, 'metadata'))
-    _append_text(metadata_el, gpx_ns, 'name', metadata_name)
-    _append_text(metadata_el, gpx_ns, 'desc', metadata_desc)
+    source_name, source_desc = _source('name'), _source('desc')
+    _append_text(metadata_el, gpx_ns, 'name', source_name.text.strip() if source_name is not None else metadata_name)
+    _append_text(metadata_el, gpx_ns, 'desc', source_desc.text.strip() if source_desc is not None else metadata_desc)
 
-    author_el = ET.SubElement(metadata_el, _qname(gpx_ns, 'author'))
-    _append_text(author_el, gpx_ns, 'name', author_name)
-    _append_link(author_el, gpx_ns, author_link_href, author_link_text, author_link_type)
+    if _source('author') is not None:
+        metadata_el.append(copy.deepcopy(_source('author')))
+    else:
+        author_el = ET.SubElement(metadata_el, _qname(gpx_ns, 'author'))
+        _append_text(author_el, gpx_ns, 'name', author_name)
+        _append_link(author_el, gpx_ns, author_link_href, author_link_text, author_link_type)
 
-    copyright_el = ET.SubElement(metadata_el, _qname(gpx_ns, 'copyright'), {'author': copyright_author})
-    _append_text(copyright_el, gpx_ns, 'year', str(year_utc))
-    _append_text(copyright_el, gpx_ns, 'license', copyright_license)
-    _append_link(metadata_el, gpx_ns, author_link_href, author_link_text, author_link_type)
+    if _source('copyright') is not None:
+        metadata_el.append(copy.deepcopy(_source('copyright')))
+    else:
+        copyright_el = ET.SubElement(metadata_el, _qname(gpx_ns, 'copyright'), {'author': copyright_author})
+        _append_text(copyright_el, gpx_ns, 'year', str(year_utc))
+        _append_text(copyright_el, gpx_ns, 'license', copyright_license)
+
+    source_links = existing_metadata.findall(_qname(gpx_ns, 'link')) if existing_metadata is not None else []
+    for link_el in source_links:
+        metadata_el.append(copy.deepcopy(link_el))
+    if all(link_el.get('href') != author_link_href for link_el in source_links):
+        _append_link(metadata_el, gpx_ns, author_link_href, author_link_text, author_link_type)
     _append_text(metadata_el, gpx_ns, 'time', _isoformat_z(now_utc))
     _append_text(metadata_el, gpx_ns, 'keywords', keywords_text)
 
@@ -570,7 +599,6 @@ def save_gpx_file(
             },
         )
 
-    existing_metadata = original_root.find(_qname(gpx_ns, 'metadata'))
     existing_metadata_extensions = None
     if existing_metadata is not None:
         existing_metadata_extensions = existing_metadata.find(_qname(gpx_ns, 'extensions'))
