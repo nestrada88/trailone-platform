@@ -89,6 +89,8 @@ npm install
 npm run dev
 ```
 
+Run the frontend tests with `npm test` (Vitest with jsdom; no browser or network needed).
+
 The frontend will be available at http://localhost:5173. The Vite dev server forwards `/v1/*` requests to the API at `http://127.0.0.1:8000`, as nginx does in Docker; set `VITE_API_PROXY_TARGET` to use another address.
 
 ## Using the web interface
@@ -196,7 +198,8 @@ The GPX uploader expects:
 Limits:
 
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
-- maximum track points: 200,000
+- maximum track points: 200,000; a file with more is refused before it is fully parsed
+- at most 2 GPX files are parsed at once per API process (`TRAILONE_MAX_CONCURRENT_PARSES`); further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
 - maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
 The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it. If you raise the file limit, raise both body limits too, or uploads fail with HTTP 413.
@@ -217,6 +220,8 @@ Useful settings include:
 - `TRAILONE_MAX_REQUEST_BODY_BYTES` (default 22020096, 21 MiB; keep equal to nginx `client_max_body_size`)
 - `TRAILONE_MAX_POINTS`
 - `TRAILONE_MAX_GENERATED_WAYPOINTS` (default 5000)
+- `TRAILONE_MAX_CONCURRENT_PARSES` (default 2)
+- `TRAILONE_PARSE_WAIT_TIMEOUT_S` (default 30)
 
 Reverse geocoding settings:
 

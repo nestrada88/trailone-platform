@@ -7,6 +7,8 @@ from pathlib import Path
 
 CONF = (Path(__file__).resolve().parents[2] / 'frontend' / 'nginx.conf').read_text()
 SERVER = CONF[CONF.index('server {'):]
+# A location block runs to its closing brace at 4-space indent (bodies may contain '}').
+LOCATION = re.compile(r'location\s+[^{]+\{.*?\n    \}', re.DOTALL)
 EXPECTED = {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
@@ -22,7 +24,7 @@ EXPECTED = {
 
 def server_level_headers() -> dict[str, str]:
     # Server-level directives only: a location with its own add_header would stop inheriting.
-    top = re.sub(r'location\s+[^{]+\{[^}]*\}', '', SERVER)
+    top = LOCATION.sub('', SERVER)
     return dict(re.findall(r'add_header\s+(\S+)\s+"([^"]*)"\s+always;', top))
 
 
@@ -31,7 +33,9 @@ def test_security_headers_on_every_response():
 
 
 def test_no_location_overrides_inherited_headers():
-    for block in re.findall(r'location\s+[^{]+\{[^}]*\}', SERVER):
+    blocks = LOCATION.findall(SERVER)
+    assert len(blocks) == len(re.findall(r'^\s*location\s', SERVER, re.MULTILINE))
+    for block in blocks:
         assert 'add_header' not in block, block
 
 

@@ -12,6 +12,8 @@ venv/
 .DS_Store
 
 node_modules/
+# TypeScript incremental build info (written by `tsc -b` during npm run build)
+*.tsbuildinfo
 
 dist/
 build/
