@@ -1,0 +1,45 @@
+{
+  "specification": "trailone.ui.color-scheme",
+  "id": "forest-dusk",
+  "name": "Forest Dusk",
+  "version": "1.0.0",
+  "status": "PROPOSED",
+  "color_scheme": "dark",
+  "base_palette": {
+    "file": "trailone.palette.json",
+    "version": "1.0.0",
+    "sha256": "092f71bb78c05738e8189c181a0c97454269caedddd3d16794d7622fc94107e9"
+  },
+  "derivation": {
+    "method": "mix(a, b, t) = sRGB-encode((1 - t) * linear(a) + t * linear(b)) per channel, rounded to 8 bits",
+    "linearization": "IEC 61966-2-1 sRGB transfer function",
+    "rule": "Every token is a base color or a mix of two base colors; no other values are allowed"
+  },
+  "purpose": "Low-glare dark UI scheme for prolonged, intensive use",
+  "tokens": {
+    "bg":            { "hex": "#04291B", "from": ["forest"] },
+    "surface":       { "hex": "#193629", "from": ["forest", "mountain", 0.12] },
+    "surface_alt":   { "hex": "#243F31", "from": ["forest", "mountain", 0.22] },
+    "field":         { "hex": "#113023", "from": ["forest", "mountain", 0.06] },
+    "text":          { "hex": "#FBEFD7", "from": ["ivory"] },
+    "text_2":        { "hex": "#EACF9A", "from": ["sandstone"] },
+    "border":        { "hex": "#788167", "from": ["mountain", "sandstone", 0.15] },
+    "divider":       { "hex": "#345040", "from": ["forest", "mountain", 0.45] },
+    "primary":       { "hex": "#D49B39", "from": ["ochre"] },
+    "primary_hover": { "hex": "#DCB068", "from": ["ochre", "sandstone", 0.35] },
+    "on_primary":    { "hex": "#04291B", "from": ["forest"] },
+    "accent":        { "hex": "#D49B39", "from": ["ochre"] },
+    "focus":         { "hex": "#EACF9A", "from": ["sandstone"] },
+    "selected":      { "hex": "#D49B39", "from": ["ochre"] }
+  },
+  "contrast_requirements": [
+    ["text", "bg", 7], ["text", "surface", 7], ["text", "surface_alt", 7], ["text", "field", 7],
+    ["text_2", "bg", 4.5], ["text_2", "surface", 4.5], ["text_2", "surface_alt", 4.5],
+    ["on_primary", "primary", 4.5], ["on_primary", "primary_hover", 4.5],
+    ["border", "field", 3], ["border", "surface", 3],
+    ["accent", "surface", 3], ["accent", "surface_alt", 3],
+    ["selected", "surface", 3], ["selected", "surface_alt", 3],
+    ["focus", "bg", 3], ["focus", "surface", 3], ["focus", "surface_alt", 3],
+    ["primary", "surface", 3]
+  ]
+}
