@@ -82,18 +82,91 @@ export function filenameFromDisposition(disposition: string | null): string | nu
   return disposition.match(/filename="([^"]+)"/)?.[1] ?? null;
 }
 
+/** Progress of the reverse-geocoding phase: lookups done out of total planned. */
+export interface GenerationProgress {
+  done: number;
+  total: number;
+}
+
+type GenerationResult = {
+  blob: Blob;
+  filename: string | null;
+  generatedCount: string | null;
+  geocoding: GeocodingSummary | null;
+};
+
+type StreamEvent =
+  | { type: "start"; total: number }
+  | { type: "progress"; done: number; total: number }
+  | {
+      type: "result";
+      filename: string;
+      waypoints_generated: number;
+      reverse_geocoding: "on" | "off";
+      geocoding: GeocodingSummary | null;
+      gpx: string;
+    }
+  | { type: "error"; detail: string };
+
+const NDJSON = "application/x-ndjson";
+
+/** Calls onEvent for each line of an NDJSON body; lines and UTF-8 characters may span chunks. */
+async function readNdjson(response: Response, onEvent: (event: StreamEvent) => void): Promise<void> {
+  if (!response.body) throw new Error("The response has no body to read.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const flush = (final: boolean) => {
+    const parts = buffer.split("\n");
+    buffer = final ? "" : parts.pop() ?? "";
+    for (const line of parts) if (line.trim()) onEvent(JSON.parse(line) as StreamEvent);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    flush(false);
+  }
+  buffer += decoder.decode();
+  flush(true);
+}
+
+async function readStreamedResult(
+  response: Response,
+  onProgress: (progress: GenerationProgress) => void
+): Promise<GenerationResult> {
+  let result: GenerationResult | null = null;
+  let failure: string | null = null;
+  await readNdjson(response, event => {
+    if (event.type === "start") onProgress({ done: 0, total: event.total });
+    else if (event.type === "progress") onProgress({ done: event.done, total: event.total });
+    else if (event.type === "error") failure = event.detail;
+    else if (event.type === "result") {
+      result = {
+        blob: new Blob([event.gpx], { type: "application/gpx+xml" }),
+        filename: event.filename,
+        generatedCount: String(event.waypoints_generated),
+        geocoding: event.reverse_geocoding === "on" ? event.geocoding : null
+      };
+    }
+  });
+  if (failure) throw new Error(failure);
+  if (!result) throw new Error("The connection closed before the result arrived.");
+  return result;
+}
+
+/**
+ * Generate the enriched GPX. With reverse geocoding and an onProgress callback, the
+ * API streams progress (Accept: application/x-ndjson); otherwise it answers with the file.
+ */
 export async function generateWaypoints(
   file: File,
   trailPrefix: string,
   stepSize: number,
   distanceMethod: DistanceMethod = "auto",
-  reverseGeocode = false
-): Promise<{
-  blob: Blob;
-  filename: string | null;
-  generatedCount: string | null;
-  geocoding: GeocodingSummary | null;
-}> {
+  reverseGeocode = false,
+  onProgress?: (progress: GenerationProgress) => void
+): Promise<GenerationResult> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("trail_prefix", trailPrefix);
@@ -101,12 +174,17 @@ export async function generateWaypoints(
   formData.append("distance_method", distanceMethod);
   formData.append("reverse_geocode", reverseGeocode ? "true" : "false");
 
+  const streaming = reverseGeocode && onProgress !== undefined;
   const response = await fetch(`${API_BASE}/generate-waypoints`, {
     method: "POST",
-    body: formData
+    body: formData,
+    headers: streaming ? { Accept: NDJSON } : undefined
   });
 
   await ensureOk(response);
+  if (streaming && onProgress && (response.headers.get("Content-Type") ?? "").includes(NDJSON)) {
+    return readStreamedResult(response, onProgress);
+  }
   const disposition = response.headers.get("Content-Disposition");
   const filename = filenameFromDisposition(disposition);
   return {

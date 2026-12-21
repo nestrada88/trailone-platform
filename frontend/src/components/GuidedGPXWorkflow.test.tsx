@@ -120,4 +120,46 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect((screen.getByRole("button", { name: "Validate GPX" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("shows reverse-geocoding progress while place names are looked up", async () => {
+    let push: (event: object) => void = () => {};
+    let close: () => void = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        push = event => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        close = () => controller.close();
+      }
+    });
+    render(<GuidedGPXWorkflow />);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    fireEvent.click(screen.getByRole("checkbox", { name: /Reverse-geocode waypoint coordinates/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
+    expect(new Headers((vi.mocked(fetch).mock.calls[1] as unknown as [string, RequestInit])[1].headers).get("Accept")).toBe("application/x-ndjson");
+
+    const bar = () => screen.getByRole("progressbar", { name: "Place names looked up" }) as HTMLProgressElement;
+    expect(bar().hasAttribute("value")).toBe(false); // indeterminate until the total is known
+    await settle(1, new Response(body, { status: 200, headers: { "Content-Type": "application/x-ndjson" } }));
+    await act(async () => { push({ type: "start", total: 4 }); push({ type: "progress", done: 1, total: 4 }); await new Promise(r => setTimeout(r, 0)); });
+    expect(bar().value).toBe(1);
+    expect(bar().max).toBe(4);
+    expect(screen.getByText("Looking up place names: 1 of 4")).toBeTruthy();
+    await act(async () => { push({ type: "progress", done: 3, total: 4 }); await new Promise(r => setTimeout(r, 0)); });
+    expect(bar().value).toBe(3);
+    expect(screen.getByText(/^Elapsed \d+:\d{2}$/)).toBeTruthy();
+
+    await act(async () => {
+      push({ type: "progress", done: 4, total: 4 });
+      push({ type: "result", filename: "a_1.0_wpt.gpx", waypoints_generated: 2, reverse_geocoding: "on",
+        geocoding: { resolved: 4, unresolved: 0, skipped: 0 }, gpx: OUTPUT });
+      close();
+      await new Promise(r => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: /Proceed to export/ })).toBeTruthy();
+    expect(screen.getByText(/Reverse geocoding: 4 place name\(s\) added/)).toBeTruthy();
+  });
 });
