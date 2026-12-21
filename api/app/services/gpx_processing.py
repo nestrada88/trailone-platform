@@ -29,6 +29,8 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
 
     if not isinstance(step_size, (int, float)):
         raise GPXProcessingError('Step size must be numeric.')
+    if not math.isfinite(step_size):  # NaN passes every comparison below
+        raise GPXProcessingError('Step size must be a finite number.')
     if step_size <= 0:
         raise GPXProcessingError('Step size must be greater than zero.')
     if step_size > 100:
