@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
+import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
 const stages = [
@@ -25,6 +25,10 @@ function fileSize(bytes: number): string {
 
 function tooLargeMessage(file: File): string {
   return `The file is ${fileSize(file.size)}; the maximum is 20 MiB (${MAX_UPLOAD_BYTES.toLocaleString("en-US")} bytes).`;
+}
+
+function elapsedLabel(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function displayMeters(value: number): string {
@@ -86,6 +90,9 @@ export default function GuidedGPXWorkflow() {
   const [notice, setNotice] = useState("");
   // Changes whenever another file is chosen; a response for an older file is discarded.
   const fileVersion = useRef(0);
+  // Reverse-geocoding progress (streamed by the API) and elapsed time while generating.
+  const [progress, setProgress] = useState<GenerationProgress | null>(null);
+  const [elapsed, setElapsed] = useState(0);
 
   const intervalNumber = Number(interval);
   const configurationValid = /^[A-Z]{3,6}$/.test(prefix) && interval.trim() !== "" && Number.isFinite(intervalNumber) && intervalNumber > 0 && intervalNumber <= 100;
@@ -132,8 +139,12 @@ export default function GuidedGPXWorkflow() {
     if (!file || !analysis || !configurationValid) { setError("A validated GPX file and a valid configuration are required."); return; }
     setBusy(true); clearFeedback(); invalidateOutput();
     const version = fileVersion.current;
+    setProgress(null); setElapsed(0);
+    const started = Date.now();
+    const timer = reverseGeocode ? window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000) : undefined;
+    const onProgress = (next: GenerationProgress) => { if (version === fileVersion.current) setProgress(next); };
     try {
-      const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode);
+      const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode, onProgress);
       const verified = await verifyOutput(response.blob, response.filename ?? "trailone_waypoints.gpx", response.generatedCount, analysis.total_points, file);
       if (version !== fileVersion.current) return; // defensive: the file cannot change while busy today
       const result = { ...verified, geocoding: response.geocoding };
@@ -142,7 +153,7 @@ export default function GuidedGPXWorkflow() {
     } catch (cause) {
       if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "Waypoint generation failed.");
-    } finally { setBusy(false); }
+    } finally { window.clearInterval(timer); setProgress(null); setBusy(false); }
   }
 
   function exportFile() {
@@ -222,6 +233,12 @@ export default function GuidedGPXWorkflow() {
           <h3 className="section-title">GENERATION PARAMETERS</h3>
           <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method}</dd></div><div><dt>Reverse geocoding</dt><dd>{reverseGeocode ? "On · online" : "Off"}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div></dl>
           <p className="notice-band">No download will start at generation. The resulting file is inspected during the Review stage.{reverseGeocode ? " Reverse geocoding adds at least 1 second per waypoint." : ""}</p>
+          {busy && reverseGeocode && (
+            <div className="geocode-progress">
+              <progress aria-label="Place names looked up" max={progress && progress.total > 0 ? progress.total : undefined} value={progress && progress.total > 0 ? progress.done : undefined} />
+              <p className="field-help geocode-progress-text"><span aria-live="polite">{progress && progress.total > 0 ? `Looking up place names: ${progress.done} of ${progress.total}` : "Preparing waypoints…"}</span><span>{`Elapsed ${elapsedLabel(elapsed)}`}</span></p>
+            </div>
+          )}
           <div className="button-row"><button className="secondary-button" onClick={() => navigate(1)} disabled={busy}>← Back</button><button className="primary-button" onClick={createOutput} disabled={busy}>{busy ? (reverseGeocode ? "Generating and geocoding…" : "Generating…") : "Generate waypoints"}<span aria-hidden="true">→</span></button></div>
         </div>}
 

@@ -258,24 +258,39 @@ def apply_reverse_geocoding(
     max_waypoints: int,
     time_budget_s: float,
     clock: Callable[[], float] = time.monotonic,
+    on_progress: Callable[[int, int, GeocodingSummary], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> GeocodingSummary:
     """Append the resolved place name to each waypoint's description, in order.
 
-    Waypoints beyond ``max_waypoints``, or reached after ``time_budget_s`` has
-    elapsed, are left unchanged and counted as skipped. Geometry, names and
-    order are never modified.
+    Waypoints beyond ``max_waypoints``, reached after ``time_budget_s`` has
+    elapsed, or reached after ``should_stop()`` returns true, are left unchanged
+    and counted as skipped. Geometry, names and order are never modified.
+    ``on_progress(done, total, summary)`` is called after each attempted lookup;
+    ``total`` is the number of waypoints that will be attempted at most.
     """
     resolved = unresolved = skipped = 0
+    total = min(len(waypoints), max_waypoints)
     started = clock()
     for index, waypoint in enumerate(waypoints):
-        if index >= max_waypoints or clock() - started >= time_budget_s:
+        if (
+            index >= max_waypoints
+            or clock() - started >= time_budget_s
+            or (should_stop is not None and should_stop())
+        ):
             skipped += 1
             continue
         place = geocoder.reverse(waypoint.latitude, waypoint.longitude)
-        if not place:
+        if place:
+            label = (waypoint.description or '').strip()
+            waypoint.description = f'{label}{DESCRIPTION_SEPARATOR}{place}' if label else place
+            resolved += 1
+        else:
             unresolved += 1
-            continue
-        label = (waypoint.description or '').strip()
-        waypoint.description = f'{label}{DESCRIPTION_SEPARATOR}{place}' if label else place
-        resolved += 1
+        if on_progress is not None:
+            on_progress(
+                resolved + unresolved,
+                total,
+                GeocodingSummary(resolved=resolved, unresolved=unresolved, skipped=skipped),
+            )
     return GeocodingSummary(resolved=resolved, unresolved=unresolved, skipped=skipped)
