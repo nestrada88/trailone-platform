@@ -172,6 +172,29 @@ Behaviour:
 
 Response headers: `X-Reverse-Geocoding` (`on`/`off`) and, when on, `X-Geocoded-Resolved`, `X-Geocoded-Unresolved` and `X-Geocoded-Skipped`.
 
+#### Progress while geocoding
+
+Geocoding takes at least 1 second per waypoint. The web interface shows a progress bar (`Looking up place names: x of N`, plus elapsed time) during this phase. API clients get the same progress by sending `Accept: application/x-ndjson`: the response is then a stream of JSON lines instead of the GPX file.
+
+```bash
+curl -N -X POST \
+  -H "Accept: application/x-ndjson" \
+  -F "file=@trail.gpx" -F "trail_prefix=LCST" -F "step_size=1" -F "reverse_geocode=true" \
+  http://localhost:8000/v1/gpx/generate-waypoints
+```
+
+```text
+{"type": "start", "total": 12}
+{"type": "progress", "done": 1, "total": 12, "resolved": 1, "unresolved": 0}
+...
+{"type": "result", "filename": "trail_1.0_wpt.gpx", "waypoints_generated": 12, "reverse_geocoding": "on", "geocoding": {"resolved": 11, "unresolved": 1, "skipped": 0}, "gpx": "<?xml ..."}
+```
+
+- `start` gives the number of lookups planned (0 without reverse geocoding); one `progress` line follows each lookup; the last line is `result` (the GPX as a JSON string, with the counts that the plain response sends in headers) or `error` (`{"type": "error", "detail": "..."}`).
+- Invalid input, oversized files and busy limits are still reported as ordinary HTTP errors (400, 413, 429, 503) before the stream starts.
+- If the client disconnects, the remaining lookups are not made.
+- Without that `Accept` header the response is unchanged (`application/gpx+xml`).
+
 Place names are © OpenStreetMap contributors, available under the ODbL. Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) before using the public server; for heavier use, point `TRAILONE_REVERSE_GEOCODE_URL` at your own instance.
 
 ### Calculate distance between two points
