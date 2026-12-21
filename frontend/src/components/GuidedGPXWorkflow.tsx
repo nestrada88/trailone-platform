@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GeocodingSummary, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
@@ -80,6 +80,8 @@ export default function GuidedGPXWorkflow() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Changes whenever another file is chosen; a response for an older file is discarded.
+  const fileVersion = useRef(0);
 
   const intervalNumber = Number(interval);
   const configurationValid = /^[A-Z]{3,6}$/.test(prefix) && interval.trim() !== "" && Number.isFinite(intervalNumber) && intervalNumber > 0 && intervalNumber <= 100;
@@ -88,6 +90,7 @@ export default function GuidedGPXWorkflow() {
   function clearFeedback() { setError(""); setNotice(""); }
   function invalidateOutput() { setOutput(null); setConfirmed(false); }
   function chooseFile(next: File | null) {
+    fileVersion.current += 1;
     clearFeedback(); setFile(next); setAnalysis(null); invalidateOutput(); setStage(0); setMaxReached(0);
     if (next && !next.name.toLowerCase().endsWith(".gpx")) setError("Choose a file with the .gpx extension.");
   }
@@ -99,13 +102,16 @@ export default function GuidedGPXWorkflow() {
   async function importFile() {
     if (!file || !file.name.toLowerCase().endsWith(".gpx")) { setError("Select a valid .gpx file before continuing."); return; }
     setBusy(true); clearFeedback();
+    const version = fileVersion.current;
     try {
       const result = await analyzeGpx(file);
+      if (version !== fileVersion.current) return; // another file was chosen meanwhile
       setAnalysis(result);
       invalidateOutput();
       setStage(1); setMaxReached(1);
       setNotice("GPX validation completed. Review the analysis and configure marker generation.");
     } catch (cause) {
+      if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "GPX validation failed.");
     } finally { setBusy(false); }
   }
@@ -119,13 +125,16 @@ export default function GuidedGPXWorkflow() {
   async function createOutput() {
     if (!file || !analysis || !configurationValid) { setError("A validated GPX file and a valid configuration are required."); return; }
     setBusy(true); clearFeedback(); invalidateOutput();
+    const version = fileVersion.current;
     try {
       const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode);
       const verified = await verifyOutput(response.blob, response.filename ?? "trailone_waypoints.gpx", response.generatedCount, analysis.total_points, file);
+      if (version !== fileVersion.current) return; // defensive: the file cannot change while busy today
       const result = { ...verified, geocoding: response.geocoding };
       setOutput(result); setStage(3); setMaxReached(3);
       setNotice("GPX generated and structurally checked. Review the output before export.");
     } catch (cause) {
+      if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "Waypoint generation failed.");
     } finally { setBusy(false); }
   }
@@ -179,7 +188,7 @@ export default function GuidedGPXWorkflow() {
 
         {stage === 0 && <div className="stage-content">
           <label className="form-label" htmlFor="gpx-file">GPX track file <span className="field-meta">REQUIRED</span></label>
-          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
+          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
           <p className="field-help">Select an existing .gpx track. The server validates the structure, coordinates, and elevation data.</p>
           {file && <dl className="key-value"><div><dt>File</dt><dd>{file.name}</dd></div><div><dt>File size</dt><dd>{fileSize(file.size)}</dd></div><div><dt>Status</dt><dd>{analysis ? "Validated" : "Not yet validated"}</dd></div></dl>}
           <div className="button-row"><button className="primary-button" disabled={busy || !file} onClick={importFile} type="button">{busy ? "Validating…" : "Validate GPX"}<span aria-hidden="true">→</span></button></div>

@@ -22,6 +22,8 @@ def text_of(paths) -> str:
 def test_every_frontend_component_is_imported():
     sources = list(SRC.rglob('*.tsx')) + list(SRC.rglob('*.ts'))
     for component in (SRC / 'components').glob('*.tsx'):
+        if component.name.endswith('.test.tsx'):
+            continue  # test files are run by vitest, not imported
         others = text_of(p for p in sources if p != component)
         assert re.search(rf'from\s+"[./]+(components/)?{component.stem}"', others), component.name
 
