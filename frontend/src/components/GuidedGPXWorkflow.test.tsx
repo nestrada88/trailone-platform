@@ -101,4 +101,23 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
     expect(screen.getByRole("button", { name: /Proceed to export/ })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("GPX generated and structurally checked");
   });
+
+  it("refuses a file over 20 MiB before uploading it", () => {
+    render(<GuidedGPXWorkflow />);
+    const input = document.getElementById("gpx-file") as HTMLInputElement;
+    const big = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "big.gpx", { type: "application/gpx+xml" });
+    fireEvent.change(input, { target: { files: [big] } });
+    expect(screen.getByRole("alert").textContent).toContain("The file is 20.00 MB; the maximum is 20 MiB (20,971,520 bytes).");
+    expect((screen.getByRole("button", { name: "Validate GPX" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("accepts a file of exactly 20 MiB", () => {
+    render(<GuidedGPXWorkflow />);
+    const input = document.getElementById("gpx-file") as HTMLInputElement;
+    const max = new File([new Uint8Array(20 * 1024 * 1024)], "max.gpx", { type: "application/gpx+xml" });
+    fireEvent.change(input, { target: { files: [max] } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByRole("button", { name: "Validate GPX" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

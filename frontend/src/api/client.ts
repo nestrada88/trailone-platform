@@ -17,6 +17,9 @@ export interface AnalyzeResponse {
 
 const API_BASE = "/v1/gpx";
 
+/** Same limit as the API (TRAILONE_MAX_UPLOAD_SIZE_BYTES); the API stays authoritative. */
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
 async function ensureOk(response: Response) {
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GeocodingSummary, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
+import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
 const stages = [
@@ -21,6 +21,10 @@ type GeneratedOutput = {
 
 function fileSize(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function tooLargeMessage(file: File): string {
+  return `The file is ${fileSize(file.size)}; the maximum is 20 MiB (${MAX_UPLOAD_BYTES.toLocaleString("en-US")} bytes).`;
 }
 
 function displayMeters(value: number): string {
@@ -93,6 +97,7 @@ export default function GuidedGPXWorkflow() {
     fileVersion.current += 1;
     clearFeedback(); setFile(next); setAnalysis(null); invalidateOutput(); setStage(0); setMaxReached(0);
     if (next && !next.name.toLowerCase().endsWith(".gpx")) setError("Choose a file with the .gpx extension.");
+    else if (next && next.size > MAX_UPLOAD_BYTES) setError(tooLargeMessage(next));
   }
   function changeConfig() { clearFeedback(); invalidateOutput(); setMaxReached(1); }
   function navigate(target: Stage) {
@@ -101,6 +106,7 @@ export default function GuidedGPXWorkflow() {
 
   async function importFile() {
     if (!file || !file.name.toLowerCase().endsWith(".gpx")) { setError("Select a valid .gpx file before continuing."); return; }
+    if (file.size > MAX_UPLOAD_BYTES) { setError(tooLargeMessage(file)); return; }
     setBusy(true); clearFeedback();
     const version = fileVersion.current;
     try {
@@ -191,7 +197,7 @@ export default function GuidedGPXWorkflow() {
           <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
           <p className="field-help">Select an existing .gpx track. The server validates the structure, coordinates, and elevation data.</p>
           {file && <dl className="key-value"><div><dt>File</dt><dd>{file.name}</dd></div><div><dt>File size</dt><dd>{fileSize(file.size)}</dd></div><div><dt>Status</dt><dd>{analysis ? "Validated" : "Not yet validated"}</dd></div></dl>}
-          <div className="button-row"><button className="primary-button" disabled={busy || !file} onClick={importFile} type="button">{busy ? "Validating…" : "Validate GPX"}<span aria-hidden="true">→</span></button></div>
+          <div className="button-row"><button className="primary-button" disabled={busy || !file || file.size > MAX_UPLOAD_BYTES} onClick={importFile} type="button">{busy ? "Validating…" : "Validate GPX"}<span aria-hidden="true">→</span></button></div>
         </div>}
 
         {stage === 1 && analysis && <div className="stage-content">
