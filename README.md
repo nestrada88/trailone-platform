@@ -89,7 +89,7 @@ npm install
 npm run dev
 ```
 
-The frontend will be available at http://localhost:5173.
+The frontend will be available at http://localhost:5173. The Vite dev server forwards `/v1/*` requests to the API at `http://127.0.0.1:8000`, as nginx does in Docker; set `VITE_API_PROXY_TARGET` to use another address.
 
 ## Using the web interface
 
