@@ -138,7 +138,13 @@ async def analyze_endpoint(
     )
 
 
-@router.post('/elevation', response_model=AnalyzeResponse)
+@router.post(
+    '/elevation',
+    response_model=AnalyzeResponse,
+    deprecated=True,
+    description='Deprecated: identical to /analyze. Use /v1/gpx/analyze; this path will be removed '
+    'in a future major version.',
+)
 async def elevation_endpoint(
     file: UploadFile = File(...),
     settings: Settings = Depends(get_settings),

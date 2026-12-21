@@ -131,6 +131,8 @@ curl -X POST \
   http://localhost:8000/v1/gpx/analyze
 ```
 
+`POST /v1/gpx/elevation` returns the same response and is deprecated; use `/v1/gpx/analyze`.
+
 ### Generate waypoint-enriched GPX
 
 ```bash
