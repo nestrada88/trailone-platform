@@ -2,23 +2,10 @@
 from __future__ import annotations
 
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 
 DistanceMethod = Literal['auto', 'geodesic', 'haversine']
-
-
-class WaypointParams(BaseModel):
-    trail_prefix: str = Field(..., description='3-6 uppercase letters, e.g. LCST')
-    step_size: float = Field(..., gt=0, le=100, description='Kilometer interval for generated markers')
-    distance_method: DistanceMethod = Field(default='auto')
-
-    @field_validator('trail_prefix')
-    @classmethod
-    def validate_prefix(cls, value: str) -> str:
-        if not value.isalpha() or not value.isupper() or not (3 <= len(value) <= 6):
-            raise ValueError('trail_prefix must contain 3-6 uppercase letters.')
-        return value
 
 
 class PointPayload(BaseModel):
@@ -32,12 +19,6 @@ class DistanceRequest(BaseModel):
     point2: PointPayload
     distance_method: DistanceMethod = Field(default='auto')
     dataset_size: Optional[int] = Field(default=None, ge=2)
-
-
-class ParseSummary(BaseModel):
-    tracks: int
-    segments: int
-    total_points: int
 
 
 class ElevationStatistics(BaseModel):

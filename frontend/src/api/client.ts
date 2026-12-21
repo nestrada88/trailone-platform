@@ -1,24 +1,5 @@
 export type DistanceMethod = "auto" | "geodesic" | "haversine";
 
-export interface PointPayload {
-  latitude: number;
-  longitude: number;
-  elevation?: number | null;
-}
-
-export interface DistanceRequest {
-  point1: PointPayload;
-  point2: PointPayload;
-  distance_method: DistanceMethod;
-  dataset_size?: number;
-}
-
-export interface DistanceResponse {
-  distance_m: number;
-  distance_km: number;
-  distance_method_used: DistanceMethod | "geodesic" | "haversine";
-}
-
 export interface AnalyzeResponse {
   tracks: number;
   segments: number;
@@ -48,12 +29,6 @@ async function ensureOk(response: Response) {
     throw new Error(message);
   }
   return response;
-}
-
-export async function getReadyHealth(): Promise<Record<string, unknown>> {
-  const response = await fetch(`${API_BASE}/health/ready`);
-  await ensureOk(response);
-  return response.json();
 }
 
 export async function analyzeGpx(file: File): Promise<AnalyzeResponse> {
@@ -144,17 +119,4 @@ export async function generateWaypoints(
           }
         : null
   };
-}
-
-export async function calculateDistance(payload: DistanceRequest): Promise<DistanceResponse> {
-  const response = await fetch(`${API_BASE}/distance`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  });
-
-  await ensureOk(response);
-  return response.json();
 }

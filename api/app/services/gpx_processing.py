@@ -210,31 +210,13 @@ def calculate_3d_distance(point1, point2, distance_method: str = 'auto', dataset
     return math.sqrt(horizontal_distance**2 + elevation_diff**2), method
 
 
-def create_waypoint(*args):
-    if len(args) == 3:
-        point, name, description = args
-        return gpxpy.gpx.GPXWaypoint(
-            latitude=point.latitude,
-            longitude=point.longitude,
-            elevation=point.elevation,
-            name=name,
-            description=description,
-            time=point.time,
-        )
-
-    if len(args) == 5:
-        lat, lon, ele, name, description = args
-        return gpxpy.gpx.GPXWaypoint(
-            latitude=lat,
-            longitude=lon,
-            elevation=ele,
-            name=name,
-            description=description,
-        )
-
-    raise TypeError(
-        'create_waypoint() expected either (point, name, description) or '
-        '(lat, lon, ele, name, description)'
+def create_waypoint(latitude, longitude, elevation, name: str, description: str):
+    return gpxpy.gpx.GPXWaypoint(
+        latitude=latitude,
+        longitude=longitude,
+        elevation=elevation,
+        name=name,
+        description=description,
     )
 
 
