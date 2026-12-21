@@ -16,7 +16,6 @@ class Settings(BaseSettings):
     max_points: int = Field(default=200_000)
     # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
     max_generated_waypoints: int = Field(default=5000, ge=5)
-    temp_output_dir: str = Field(default='/tmp')
 
     # Opt-in reverse geocoding (Nominatim) of generated waypoints.
     reverse_geocode_url: str = Field(default='https://nominatim.openstreetmap.org/reverse')

@@ -1,2 +1,5 @@
 pytest>=8.0,<9.0
+# Test client transport: current Starlette uses httpx2; Starlette before httpx2
+# support (down to the minimum version allowed) uses httpx, which one test also uses.
+httpx2>=2.18,<3.0
 httpx>=0.27,<1.0

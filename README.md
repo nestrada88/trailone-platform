@@ -32,7 +32,7 @@ This makes the workflow suitable for trail planning, route review, and creating 
 - [api/app/main.py](api/app/main.py) — FastAPI application entry point
 - [api/app/api/routes.py](api/app/api/routes.py) — API endpoints for health, analysis, waypoint generation, and distance calculation
 - [api/app/services/gpx_processing.py](api/app/services/gpx_processing.py) — GPX parsing, validation, statistics, and waypoint generation logic
-- [frontend/src/components/WaypointGenerator.tsx](frontend/src/components/WaypointGenerator.tsx) — browser UI for generating waypoint-enriched GPX files
+- [frontend/src/components/GuidedGPXWorkflow.tsx](frontend/src/components/GuidedGPXWorkflow.tsx) — browser UI: import, configure, generate, review and export
 - [frontend/src/api/client.ts](frontend/src/api/client.ts) — frontend client for calling the API
 - [docker-compose.yml](docker-compose.yml) — container orchestration for API and frontend
 
@@ -41,9 +41,9 @@ This makes the workflow suitable for trail planning, route review, and creating 
 To run the application locally, you need:
 
 - Docker Desktop or Docker Engine with Docker Compose
-- Optional for local Python development:
+- Optional for local development:
   - Python 3.11+
-  - Node.js 18+
+  - Node.js 22 or 24 (LTS; 18 and 20 are end of life)
 
 ## Running with Docker Compose
 
@@ -89,7 +89,7 @@ npm install
 npm run dev
 ```
 
-The frontend will be available at http://localhost:5173.
+The frontend will be available at http://localhost:5173. The Vite dev server forwards `/v1/*` requests to the API at `http://127.0.0.1:8000`, as nginx does in Docker; set `VITE_API_PROXY_TARGET` to use another address.
 
 ## Using the web interface
 
@@ -130,6 +130,8 @@ curl -X POST \
   -F "file=@trail.gpx" \
   http://localhost:8000/v1/gpx/analyze
 ```
+
+`POST /v1/gpx/elevation` returns the same response and is deprecated; use `/v1/gpx/analyze`.
 
 ### Generate waypoint-enriched GPX
 
@@ -186,10 +188,10 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
 
 The GPX uploader expects:
 
-- a valid GPX file with `.gpx` extension
-- at least one track and one track segment
-- at least two track points
-- valid latitude and longitude values
+- a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case)
+- at least one track, and one track segment with at least two points
+- valid latitude and longitude for every point, in every track and segment
+- elevation is optional; when present it must be between -1000 and 9000 m (checked for every point)
 
 Limits:
 
@@ -202,6 +204,8 @@ The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request bod
 ## Configuration
 
 The backend uses environment variables with the `TRAILONE_` prefix. The defaults are defined in [api/app/core/config.py](api/app/core/config.py).
+
+Settings are read once when the API process starts (all of them, including the reverse-geocoding ones); restart the API after changing any value.
 
 Useful settings include:
 
@@ -240,15 +244,20 @@ export TRAILONE_LOG_LEVEL=DEBUG
 
 When waypoint generation succeeds, the downloaded GPX file contains:
 
-- the original route geometry preserved from the uploaded GPX
-- new waypoint entries inserted at the requested interval distance
-- markers for the trail head, trail end, highest point, lowest point, and halfway point
+- the original tracks, routes and waypoints preserved from the uploaded GPX, written as GPX 1.1
+- distance markers at the requested interval, named `PREFIX_KM01`, `PREFIX_KM02`, … for whole-km steps and `PREFIX_KM00.5`, `PREFIX_KM01.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
+- markers for the trail head, trail end and halfway point, plus the highest and lowest point when the track has elevation data
+- the uploaded file's own metadata (name, description, author, copyright, links, keywords), with Trail One defaults only for missing elements and Trail One as the creator
 - when reverse geocoding is enabled, a place name appended to each resolved waypoint description
+
+The download name is the upload name with the step size appended (for example `Volcán_1.0_wpt.gpx`); it is sent in `Content-Disposition` as `filename*` (UTF-8) with an ASCII `filename` fallback.
 
 ## Troubleshooting
 
 - If the frontend cannot reach the API, confirm that both Docker services are running and that the frontend is using the same-origin proxy path.
-- If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the request was stopped by nginx before reaching the API: check `client_max_body_size` in `frontend/nginx.conf`.
+- If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the whole request body exceeded 21 MiB and was refused before being read, by nginx (`client_max_body_size` in `frontend/nginx.conf`) or by the API (`TRAILONE_MAX_REQUEST_BODY_BYTES`).
+- HTTP 429 means the per-client rate limit in nginx was reached, or a reverse-geocoding request is already running; wait and retry (the API sends `Retry-After`).
+- HTTP 500 answers with a generic message; the API log has the error and its traceback.
 - If the API returns validation errors, check that the GPX file contains track points and that the coordinates are valid.
 - If you want to inspect the API behavior interactively, open the Swagger UI at http://localhost:8000/docs.
 
@@ -257,4 +266,5 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 - The frontend proxies `/v1/*` requests to the API over the Docker network, so browser requests do not need manual CORS configuration.
 - nginx limits `/v1/*` to 60 requests per minute per client address, with bursts of 30; above that it answers HTTP 429. Behind another reverse proxy all clients share that proxy's address, so adjust the `limit_req_zone` key in `frontend/nginx.conf`.
 - The API has no authentication. Do not expose it to untrusted networks without adding one.
+- Builds are reproducible: the API image installs `api/requirements.lock` (exact versions with hashes) and the frontend image runs `npm ci` against `frontend/package-lock.json`. Base images pin the release line and OS (`python:3.11-slim-trixie`, `node:24-alpine3.24`, `nginx:1.30-alpine3.24`) and still receive patch updates on rebuild. After changing `api/requirements.txt`, regenerate the lock with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock` (in `api/`); after changing `frontend/package.json`, run `npm install` and commit `package-lock.json`.
 - Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.
