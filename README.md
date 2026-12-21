@@ -32,7 +32,7 @@ This makes the workflow suitable for trail planning, route review, and creating 
 - [api/app/main.py](api/app/main.py) — FastAPI application entry point
 - [api/app/api/routes.py](api/app/api/routes.py) — API endpoints for health, analysis, waypoint generation, and distance calculation
 - [api/app/services/gpx_processing.py](api/app/services/gpx_processing.py) — GPX parsing, validation, statistics, and waypoint generation logic
-- [frontend/src/components/WaypointGenerator.tsx](frontend/src/components/WaypointGenerator.tsx) — browser UI for generating waypoint-enriched GPX files
+- [frontend/src/components/GuidedGPXWorkflow.tsx](frontend/src/components/GuidedGPXWorkflow.tsx) — browser UI: import, configure, generate, review and export
 - [frontend/src/api/client.ts](frontend/src/api/client.ts) — frontend client for calling the API
 - [docker-compose.yml](docker-compose.yml) — container orchestration for API and frontend
 
@@ -188,10 +188,10 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
 
 The GPX uploader expects:
 
-- a valid GPX file with `.gpx` extension
-- at least one track and one track segment
-- at least two track points
-- valid latitude and longitude values
+- a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case)
+- at least one track, and one track segment with at least two points
+- valid latitude and longitude for every point, in every track and segment
+- elevation is optional; when present it must be between -1000 and 9000 m (checked for every point)
 
 Limits:
 
@@ -244,15 +244,20 @@ export TRAILONE_LOG_LEVEL=DEBUG
 
 When waypoint generation succeeds, the downloaded GPX file contains:
 
-- the original route geometry preserved from the uploaded GPX
-- new waypoint entries inserted at the requested interval distance
-- markers for the trail head, trail end, highest point, lowest point, and halfway point
+- the original tracks, routes and waypoints preserved from the uploaded GPX, written as GPX 1.1
+- distance markers at the requested interval, named `PREFIX_KM01`, `PREFIX_KM02`, … for whole-km steps and `PREFIX_KM00.5`, `PREFIX_KM01.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
+- markers for the trail head, trail end and halfway point, plus the highest and lowest point when the track has elevation data
+- the uploaded file's own metadata (name, description, author, copyright, links, keywords), with Trail One defaults only for missing elements and Trail One as the creator
 - when reverse geocoding is enabled, a place name appended to each resolved waypoint description
+
+The download name is the upload name with the step size appended (for example `Volcán_1.0_wpt.gpx`); it is sent in `Content-Disposition` as `filename*` (UTF-8) with an ASCII `filename` fallback.
 
 ## Troubleshooting
 
 - If the frontend cannot reach the API, confirm that both Docker services are running and that the frontend is using the same-origin proxy path.
-- If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the request was stopped by nginx before reaching the API: check `client_max_body_size` in `frontend/nginx.conf`.
+- If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the whole request body exceeded 21 MiB and was refused before being read, by nginx (`client_max_body_size` in `frontend/nginx.conf`) or by the API (`TRAILONE_MAX_REQUEST_BODY_BYTES`).
+- HTTP 429 means the per-client rate limit in nginx was reached, or a reverse-geocoding request is already running; wait and retry (the API sends `Retry-After`).
+- HTTP 500 answers with a generic message; the API log has the error and its traceback.
 - If the API returns validation errors, check that the GPX file contains track points and that the coordinates are valid.
 - If you want to inspect the API behavior interactively, open the Swagger UI at http://localhost:8000/docs.
 
