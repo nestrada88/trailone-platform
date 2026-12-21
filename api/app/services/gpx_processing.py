@@ -25,6 +25,12 @@ MIN_ELEVATION_M = -1000
 MAX_ELEVATION_M = 9000
 
 
+def require_gpx_extension(filename: str | None) -> None:
+    """Same rule for every file endpoint; a missing name is not checked."""
+    if filename and not filename.lower().endswith('.gpx'):
+        raise GPXProcessingError("Uploaded file must use the '.gpx' extension.")
+
+
 def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: float) -> None:
     if not isinstance(trail_prefix, str) or not re.fullmatch(r'[A-Z]{3,6}', trail_prefix):
         raise GPXProcessingError(
@@ -40,8 +46,7 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
     if step_size > 100:
         raise GPXProcessingError('Step size is unrealistically large (>100 km).')
 
-    if filename and not filename.lower().endswith('.gpx'):
-        raise GPXProcessingError("Uploaded file must use the '.gpx' extension.")
+    require_gpx_extension(filename)
 
     if not gpx.tracks:
         raise GPXProcessingError('GPX file contains no <trk> elements.')
@@ -636,6 +641,7 @@ def build_enriched_gpx_bytes(original_gpx, waypoints) -> bytes:
 
 
 def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
+    require_gpx_extension(filename)
     gpx = parse_gpx_bytes(content)
     parsed = parse_gpx_file(gpx, strict=True, max_points=max_points)
     elevation_stats = compute_elevation_statistics(parsed['points'], parsed['segment_points'])
