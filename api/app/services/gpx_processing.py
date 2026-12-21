@@ -21,6 +21,10 @@ EARTH_RADIUS_M = 6_371_000
 AUTO_METHOD_THRESHOLD = 50_000
 
 
+MIN_ELEVATION_M = -1000
+MAX_ELEVATION_M = 9000
+
+
 def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: float) -> None:
     if not isinstance(trail_prefix, str) or not re.fullmatch(r'[A-Z]{3,6}', trail_prefix):
         raise GPXProcessingError(
@@ -42,27 +46,15 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
     if not gpx.tracks:
         raise GPXProcessingError('GPX file contains no <trk> elements.')
 
-    track = gpx.tracks[0]
-    if not track.segments:
+    segments = [segment for track in gpx.tracks for segment in track.segments]
+    if not segments:
         raise GPXProcessingError('GPX track contains no <trkseg> elements.')
-
-    segment = track.segments[0]
-    if not segment.points:
+    if not any(segment.points for segment in segments):
         raise GPXProcessingError('GPX segment contains no <trkpt> elements.')
-    if len(segment.points) < 2:
-        raise GPXProcessingError('GPX track must contain at least two points.')
-
-    for idx, point in enumerate(segment.points):
-        if point.latitude is None or point.longitude is None:
-            raise GPXProcessingError(f'Track point {idx} has missing coordinates.')
-        if not (-90 <= point.latitude <= 90):
-            raise GPXProcessingError(f'Invalid latitude at point {idx}: {point.latitude}')
-        if not (-180 <= point.longitude <= 180):
-            raise GPXProcessingError(f'Invalid longitude at point {idx}: {point.longitude}')
-        if point.elevation is not None and not (-1000 <= point.elevation <= 9000):
-            raise GPXProcessingError(
-                f'Unrealistic elevation at point {idx}: {point.elevation}'
-            )
+    # Distance is measured within segments, so one segment needs two points.
+    if not any(len(segment.points) >= 2 for segment in segments):
+        raise GPXProcessingError('GPX track must contain at least two points in one segment.')
+    # Coordinates and elevation of every point are checked by parse_gpx_file(strict=True).
 
 
 def parse_gpx_bytes(content: bytes):
@@ -108,6 +100,7 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
         )
 
     if strict:
+        # Every point of every track and segment; the index counts across all of them.
         for index, point in enumerate(all_points):
             if point.latitude is None or point.longitude is None:
                 raise GPXProcessingError(f'Missing coordinates at point {index}')
@@ -115,6 +108,10 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
                 raise GPXProcessingError(f'Invalid latitude at point {index}: {point.latitude}')
             if not (-180 <= point.longitude <= 180):
                 raise GPXProcessingError(f'Invalid longitude at point {index}: {point.longitude}')
+            if point.elevation is not None and not (
+                MIN_ELEVATION_M <= point.elevation <= MAX_ELEVATION_M
+            ):
+                raise GPXProcessingError(f'Unrealistic elevation at point {index}: {point.elevation}')
 
     return {
         'points': all_points,
