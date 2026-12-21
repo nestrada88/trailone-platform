@@ -1,12 +1,14 @@
-FROM python:3.11-slim
+# Release line and Debian release pinned; patch updates still apply on rebuild.
+FROM python:3.11-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Exact versions with hashes (generated from requirements.txt; see README).
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Unprivileged runtime user. The application files stay owned by root, so the
 # process can read but not modify them; temporary output goes to /tmp.

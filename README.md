@@ -41,9 +41,9 @@ This makes the workflow suitable for trail planning, route review, and creating 
 To run the application locally, you need:
 
 - Docker Desktop or Docker Engine with Docker Compose
-- Optional for local Python development:
+- Optional for local development:
   - Python 3.11+
-  - Node.js 18+
+  - Node.js 22 or 24 (LTS; 18 and 20 are end of life)
 
 ## Running with Docker Compose
 
@@ -257,4 +257,5 @@ When waypoint generation succeeds, the downloaded GPX file contains:
 - The frontend proxies `/v1/*` requests to the API over the Docker network, so browser requests do not need manual CORS configuration.
 - nginx limits `/v1/*` to 60 requests per minute per client address, with bursts of 30; above that it answers HTTP 429. Behind another reverse proxy all clients share that proxy's address, so adjust the `limit_req_zone` key in `frontend/nginx.conf`.
 - The API has no authentication. Do not expose it to untrusted networks without adding one.
+- Builds are reproducible: the API image installs `api/requirements.lock` (exact versions with hashes) and the frontend image runs `npm ci` against `frontend/package-lock.json`. Base images pin the release line and OS (`python:3.11-slim-trixie`, `node:24-alpine3.24`, `nginx:1.30-alpine3.24`) and still receive patch updates on rebuild. After changing `api/requirements.txt`, regenerate the lock with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock` (in `api/`); after changing `frontend/package.json`, run `npm install` and commit `package-lock.json`.
 - Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.
