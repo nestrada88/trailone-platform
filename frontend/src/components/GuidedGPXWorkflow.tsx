@@ -141,6 +141,8 @@ export default function GuidedGPXWorkflow() {
     setNotice(`Export requested for ${output.filename}. Check your browser's download manager to confirm the file was saved.`);
   }
 
+  const elevation = analysis?.elevation_statistics ?? null;
+
   return (
     <div className="workflow-layout">
       <nav className="workflow-navigation" aria-label="GPX processing stages">
@@ -187,10 +189,10 @@ export default function GuidedGPXWorkflow() {
           <section className="analysis-summary" aria-labelledby="analysis-title"><h3 id="analysis-title">SOURCE TRACK / ANALYSIS</h3>
             <div className="metric-grid">
               <div className="metric"><span>Track points</span><strong>{analysis.total_points.toLocaleString()}</strong><small>points</small></div>
-              <div className="metric"><span>Positive elevation</span><strong>{displayMeters(analysis.elevation_statistics.total_ascent)}</strong><small>ascent</small></div>
-              <div className="metric"><span>Negative elevation</span><strong>{displayMeters(analysis.elevation_statistics.total_descent)}</strong><small>descent</small></div>
+              <div className="metric"><span>Positive elevation</span><strong>{elevation ? displayMeters(elevation.total_ascent) : "—"}</strong><small>ascent</small></div>
+              <div className="metric"><span>Negative elevation</span><strong>{elevation ? displayMeters(elevation.total_descent) : "—"}</strong><small>descent</small></div>
             </div>
-            <div className="summary-footer">{analysis.tracks} track(s) / {analysis.segments} segment(s) / Min {displayMeters(analysis.elevation_statistics.min_elevation)} / Max {displayMeters(analysis.elevation_statistics.max_elevation)}</div>
+            <div className="summary-footer">{analysis.tracks} track(s) / {analysis.segments} segment(s) / {elevation ? <>Min {displayMeters(elevation.min_elevation)} / Max {displayMeters(elevation.max_elevation)}</> : "No elevation data: highest and lowest point markers will be omitted"}</div>
           </section>
           <div className="form-grid">
             <div className="form-field"><label className="form-label" htmlFor="prefix">Waypoint prefix</label><input id="prefix" value={prefix} maxLength={6} minLength={3} pattern="[A-Z]{3,6}" onChange={e => {changeConfig(); setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6));}} aria-describedby="prefix-help"/><p className="field-help" id="prefix-help">3–6 uppercase letters. Example: LCST.</p></div>

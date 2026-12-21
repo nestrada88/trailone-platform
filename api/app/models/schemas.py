@@ -53,7 +53,7 @@ class AnalyzeResponse(BaseModel):
     segments: int
     total_points: int
     waypoints_generated: Optional[int] = None
-    elevation_statistics: ElevationStatistics
+    elevation_statistics: ElevationStatistics | None = None  # None: no elevation data
 
 
 class DistanceResponse(BaseModel):

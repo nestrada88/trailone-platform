@@ -24,13 +24,14 @@ export interface AnalyzeResponse {
   segments: number;
   total_points: number;
   waypoints_generated?: number | null;
+  /** null when the track has no elevation data */
   elevation_statistics: {
     total_ascent: number;
     total_descent: number;
     max_elevation: number;
     min_elevation: number;
     elevation_range: number;
-  };
+  } | null;
 }
 
 const API_BASE = "/v1/gpx";

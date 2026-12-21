@@ -127,8 +127,11 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
     }
 
 
-def compute_elevation_statistics(trackpoints, segments=None) -> dict:
-    """Ascent/descent are summed within segments only; the gap between segments is skipped."""
+def compute_elevation_statistics(trackpoints, segments=None) -> dict | None:
+    """Ascent/descent are summed within segments only; the gap between segments is skipped.
+
+    Returns None when no point has an elevation.
+    """
     if segments is None:
         segments = [trackpoints]
     total_ascent = 0.0
@@ -157,7 +160,7 @@ def compute_elevation_statistics(trackpoints, segments=None) -> dict:
             prev_elevation = elevation
 
     if max_elevation is None or min_elevation is None:
-        raise GPXProcessingError('Elevation statistics cannot be computed: no elevation data found.')
+        return None  # track without elevation data: no statistics, not an error
 
     elevation_range = max_elevation - min_elevation
     return {
@@ -297,10 +300,10 @@ def generate_waypoints(
     dataset_size = len(points)
 
     # Highest/lowest among points that have an elevation; a missing elevation is
-    # unknown, not 0 m. Without any elevation both fall back to the trail head.
+    # unknown, not 0 m. A track without any elevation gets no highest/lowest marker.
     with_elevation = [point for point in points if point.elevation is not None]
-    highest_point = max(with_elevation, key=lambda point: point.elevation, default=start)
-    lowest_point = min(with_elevation, key=lambda point: point.elevation, default=start)
+    highest_point = max(with_elevation, key=lambda point: point.elevation, default=None)
+    lowest_point = min(with_elevation, key=lambda point: point.elevation, default=None)
 
     segment_distances = []
     for p1, p2 in pairs:
@@ -314,7 +317,11 @@ def generate_waypoints(
     decimals = marker_decimals(step_size)
 
     if max_waypoints is not None:
-        fixed_count = 4 + (1 if total_distance > 0 else 0)
+        fixed_count = (
+            2  # trail head, trail end
+            + (1 if total_distance > 0 else 0)  # halfway
+            + (2 if highest_point is not None else 0)  # highest, lowest
+        )
         planned = int(total_distance // step_meters) + fixed_count
         if planned > max_waypoints:
             marker_room = max_waypoints - fixed_count
@@ -358,24 +365,25 @@ def generate_waypoints(
 
     end = points[-1]
     waypoints.append(create_waypoint(end.latitude, end.longitude, end.elevation, f'{prefix}_TE', 'Trail End'))
-    waypoints.append(
-        create_waypoint(
-            highest_point.latitude,
-            highest_point.longitude,
-            highest_point.elevation,
-            f'{prefix}_HGH',
-            'Highest Point',
+    if highest_point is not None:
+        waypoints.append(
+            create_waypoint(
+                highest_point.latitude,
+                highest_point.longitude,
+                highest_point.elevation,
+                f'{prefix}_HGH',
+                'Highest Point',
+            )
         )
-    )
-    waypoints.append(
-        create_waypoint(
-            lowest_point.latitude,
-            lowest_point.longitude,
-            lowest_point.elevation,
-            f'{prefix}_LWT',
-            'Lowest Point',
+        waypoints.append(
+            create_waypoint(
+                lowest_point.latitude,
+                lowest_point.longitude,
+                lowest_point.elevation,
+                f'{prefix}_LWT',
+                'Lowest Point',
+            )
         )
-    )
     return waypoints
 
 
