@@ -7,7 +7,9 @@ export default mergeConfig(
     test: {
       environment: "jsdom",
       include: ["src/**/*.test.{ts,tsx}"],
-      restoreMocks: true
+      restoreMocks: true,
+      // Vitest empties CSS by default; the look-and-feel tests read the real stylesheet.
+      css: { include: [/src\/styles\.css/] }
     }
   })
 );
