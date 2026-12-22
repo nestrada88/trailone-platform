@@ -223,6 +223,11 @@ describe("GuidedGPXWorkflow step verification", () => {
     expect(screen.getAllByText(/0 failed/).length).toBe(1);
     expect(screen.getByText("BAT_TH")).toBeTruthy();
     expect(screen.getByText("BAT_KM00.25")).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Elevation profile over/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /Track plot, north up/ })).toBeTruthy();
+    // hovering a table row highlights that waypoint in both views
+    fireEvent.mouseEnter(screen.getByText("BAT_KM00.25").closest("tr") as HTMLElement);
+    expect(document.querySelectorAll("circle.route-marker.is-selected").length).toBe(2);
     expect((screen.getByRole("checkbox", { name: /I have reviewed/ }) as HTMLInputElement).disabled).toBe(false);
   });
 

@@ -178,3 +178,22 @@ input[type="file"]::file-selector-button { border: 0; margin-right: 15px; paddin
 .marker-table-scroll { max-height: 300px; margin-bottom: 4px; }
 .digest { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ui-text); }
+
+/* Route views (elevation profile, track plot): SVG styled by class only (CSP: no inline styles) */
+.route-views { margin: 8px 0 24px; }
+.route-svg { display: block; width: 100%; height: auto; background: var(--ui-bg); border: 1px solid var(--ui-divider); margin-bottom: 10px; }
+.route-line { fill: none; stroke: var(--ui-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.route-point { fill: var(--ui-accent); }
+.route-gap { stroke: var(--ui-text-2); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.route-grid { stroke: var(--ui-divider); stroke-width: 1; }
+.route-scale { stroke: var(--ui-text); stroke-width: 2; }
+.route-axis-label { fill: var(--ui-text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.route-marker-line { stroke: var(--ui-divider); stroke-width: 1; }
+.route-marker-line.is-selected { stroke: var(--ui-focus); }
+.route-marker { fill: var(--ui-text); stroke: var(--ui-bg); stroke-width: 1.5; cursor: pointer; }
+.route-marker.kind-th, .route-marker.kind-te { fill: var(--ui-text-2); }
+.route-marker.kind-hgh, .route-marker.kind-lwt { fill: var(--ui-surface-alt); stroke: var(--ui-text); }
+.route-marker.is-selected { fill: var(--ui-focus); stroke: var(--ui-bg); }
+.route-marker:focus { outline: none; stroke: var(--ui-focus); stroke-width: 3; }
+.route-marker-label { fill: var(--ui-text); font-size: 11px; font-weight: 700; pointer-events: none; paint-order: stroke; stroke: var(--ui-bg); stroke-width: 3px; stroke-linejoin: round; }
+.marker-table tr.is-selected td { background: var(--ui-surface-alt); }
