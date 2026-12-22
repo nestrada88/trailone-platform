@@ -24,7 +24,7 @@ type GeneratedOutput = {
   review: ReviewResult;
 };
 
-type SourceState = { parsed: ParsedGpx; facts: SourceFacts; checks: Check[] };
+type SourceState = { text: string; parsed: ParsedGpx; facts: SourceFacts; checks: Check[] };
 
 function fileSize(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -106,12 +106,13 @@ export default function GuidedGPXWorkflow() {
       const result = await analyzeGpx(file);
       if (version !== fileVersion.current) return; // another file was chosen meanwhile
       // The browser reads the same file itself and checks every value the API reported.
-      const parsed = parseGpx(await file.text());
+      const text = await file.text();
+      const parsed = parseGpx(text);
       const facts = sourceFacts(parsed);
       const checks = importChecks(result, facts);
       if (version !== fileVersion.current) return;
       setAnalysis(result);
-      setSource({ parsed, facts, checks });
+      setSource({ text, parsed, facts, checks });
       invalidateOutput();
       setStage(1); setMaxReached(1);
       const { passed, failed } = summarize(checks);
@@ -141,12 +142,14 @@ export default function GuidedGPXWorkflow() {
     const onProgress = (next: GenerationProgress) => { if (version === fileVersion.current) setProgress(next); };
     try {
       const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode, onProgress);
-      const outputGpx = parseGpx(await response.blob.text());
+      const outputText = await response.blob.text();
+      const outputGpx = parseGpx(outputText);
       const review = reviewChecks({
         source: source.parsed, output: outputGpx, report: analysis, prefix, stepKm: intervalNumber, method,
         headerCount: response.generatedCount === null ? null : Number(response.generatedCount),
         serverTotalM: response.totalDistanceM, serverMethod: response.distanceMethod,
         geocoding: response.geocoding, estimateTotal: plan.total,
+        sourceText: source.text, outputText,
       });
       if (version !== fileVersion.current) return; // defensive: the file cannot change while busy today
       setOutput({

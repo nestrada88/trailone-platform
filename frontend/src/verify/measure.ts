@@ -146,7 +146,7 @@ function locate(segments: TrackPoint[][], measure: TrackMeasure, targetM: number
       const d = measure.pairs[s][i - 1];
       if (d > 0 && cumulative + d >= targetM) {
         const a = segments[s][i - 1], b = segments[s][i];
-        return { point: interpolate(a, b, Math.max(0, targetM - cumulative) / d), between: [a, b] as [GeoPoint, GeoPoint] };
+        return { point: interpolate(a, b, Math.max(0, targetM - cumulative) / d, measure.method), between: [a, b] as [GeoPoint, GeoPoint] };
       }
       cumulative += d;
     }

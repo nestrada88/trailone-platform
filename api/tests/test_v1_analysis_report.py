@@ -235,17 +235,15 @@ def test_cap_boundary_estimate():
     assert generate(content, repr(over), 'geodesic').status_code == 400
 
 
-# --- known defect: antimeridian interpolation ------------------------------------------------
+# --- W1: markers across 180 degrees (was a known defect) -------------------------------------
 
-@pytest.mark.xfail(strict=True, reason='Known: markers are interpolated linearly in longitude, '
-                   'so a pair crossing 180 deg places them near 0 deg. The Review on-track '
-                   'check blocks such output.')
-def test_antimeridian_markers_lie_on_the_track():
-    response = generate(battery.case_antimeridian(), '0.01', 'geodesic')
+@pytest.mark.parametrize('method', ['geodesic', 'haversine'])
+def test_antimeridian_markers_lie_on_the_track(method):
+    response = generate(battery.case_antimeridian(), '0.01', method)
     assert response.status_code == 200
     root = ET.fromstring(response.content)
     for wpt in root.findall(f'{GPX}wpt'):
-        assert abs(float(wpt.get('lon'))) > 179.0, wpt.findtext(f'{GPX}name')
+        assert abs(float(wpt.get('lon'))) > 179.999, wpt.findtext(f'{GPX}name')
 
 
 # --- defect found by this battery: cap check vs placement loop -----------------------------

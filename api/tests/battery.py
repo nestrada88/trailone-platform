@@ -202,3 +202,22 @@ CASES = {
     'zero_length': case_zero_length,
     'tied_extremes': case_tied_extremes,
 }
+
+
+def case_gpx10_fields() -> bytes:
+    """GPX 1.0 with speed, course and private elements at every level (W2)."""
+    return b'''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.0" creator="battery" xmlns="http://www.topografix.com/GPX/1/0" xmlns:x="urn:x" xmlns:ns3="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
+<name>G10</name><x:priv kind="root">P</x:priv>
+<wpt lat="12.0005" lon="-86.0"><ele>5</ele><course>10.50</course><speed>2.5</speed><name>Spring</name><x:p a="1">Q</x:p></wpt>
+<rte><name>R</name><x:r>RR</x:r><rtept lat="12.0" lon="-86.0"><course>1</course><speed>2</speed></rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>TN</name><x:t>TT</x:t><trkseg><x:s>SS</x:s>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele><time>2026-01-01T10:00:00Z</time><course>45.0</course><speed>1.250</speed><x:q>R</x:q></trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele><time>2026-01-01T10:01:00Z</time><speed>3</speed><ns3:TrackPointExtension><ns3:hr>120</ns3:hr><ns3:bearing>7</ns3:bearing></ns3:TrackPointExtension></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele><time>2026-01-01T10:02:00Z</time><course>0</course></trkpt>
+<trkpt lat="12.003" lon="-86.0"><ele>103</ele><time>2026-01-01T10:03:00Z</time></trkpt>
+<trkpt lat="12.004" lon="-86.0"><ele>104</ele><speed>9.9</speed><ns3:TrackPointExtension><ns3:speed>8.8</ns3:speed></ns3:TrackPointExtension></trkpt>
+</trkseg></trk></gpx>'''
+
+
+CASES['gpx10_fields'] = case_gpx10_fields

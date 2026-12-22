@@ -29,7 +29,8 @@ function review(f: Fixture, output = f.output, overrides: Partial<Parameters<typ
   return reviewChecks({
     source, output: parseGpx(output), report: f.analysis, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method,
     headerCount: Number(f.headers.waypoints_generated), serverTotalM: Number(f.headers.total_distance_m),
-    serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total, ...overrides,
+    serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total,
+    sourceText: f.source, outputText: output, ...overrides,
   });
 }
 
@@ -37,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(18);
+    expect(FIXTURES.length).toBe(19);
   });
 
   for (const f of FIXTURES) {
@@ -55,13 +56,18 @@ describe("real API output (fixtures)", () => {
 
     it(`${f.case}: review checks`, () => {
       const ids = failed(review(f).checks);
-      // Known API limitation: markers are interpolated linearly in latitude/longitude.
-      // Across 180 degrees that puts them near 0 degrees; 11 m from the pole the linear
-      // path bows off the shortest path between the two points by more than 0.5 m.
-      const known: Record<string, string[]> = { antimeridian: ["R14", "R16"], near_pole: ["R16"] };
-      expect(ids).toEqual(known[f.case] ?? []);
+      // Since W1 the antimeridian and near-pole cases pass too.
+      expect(ids).toEqual([]);
     });
   }
+
+  it("GPX 1.0 speed, course and private elements are checked (R17)", () => {
+    const r17 = (name: string) => review(fixture(name)).checks.find(c => c.id === "R17");
+    expect(r17("gpx10_fields")?.status).toBe("pass");
+    expect(r17("gpx10_fields")?.expected).toBe("11 values, 6 elements") // 2 wpt + 2 rtept + 2 + 3 + 1 + 1 trkpt; root, wpt, rte, trk, trkseg, trkpt;
+    expect(r17("gpx10")?.status).toBe("na");
+    expect(r17("gaps")?.status).toBe("na");
+  });
 
   it("zero-length and shorter-than-step tracks mark position checks not applicable", () => {
     expect(review(fixture("zero_length")).checks.find(c => c.id === "R14")?.status).toBe("na");
@@ -124,6 +130,21 @@ describe("tampered output fails the check that guards it", () => {
     it(`${what} → ${id}`, () => {
       const ids = failed(review(fixture(BASE), mutate(transform)).checks);
       expect(ids).toContain(id);
+    });
+  }
+
+  const g10: [string, (doc: Document) => void][] = [
+    ["track point speed dropped", d => { const s = d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "speed")[0]; s.parentNode?.removeChild(s); }],
+    ["track point course changed", d => { d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "course")[0].textContent = "46"; }],
+    ["waypoint speed dropped", d => { const s = d.getElementsByTagNameNS("http://www.topografix.com/GPX/1/0", "speed")[0]; s.parentNode?.removeChild(s); }],
+    ["private element dropped", d => { const s = d.getElementsByTagNameNS("urn:x", "s")[0]; s.parentNode?.removeChild(s); }],
+    ["private attribute changed", d => { d.getElementsByTagNameNS("urn:x", "priv")[0].setAttribute("kind", "other"); }],
+    ["heart rate dropped from an existing extension", d => { const s = d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "hr")[0]; s.parentNode?.removeChild(s); }],
+  ];
+  for (const [what, transform] of g10) {
+    it(`GPX 1.0: ${what} → R17`, () => {
+      const f = fixture("gpx10_fields");
+      expect(failed(review(f, mutate(transform, "gpx10_fields")).checks)).toEqual(["R17"]);
     });
   }
 
@@ -223,11 +244,19 @@ describe("arithmetic", () => {
     expect(distance3d({ ...a, ele: 0 }, { ...b, ele: 10 }, "geodesic")).toBeCloseTo(Math.hypot(110.62229407237123, 10), 12);
   });
 
-  it("interpolates across 180 degrees the short way", () => {
-    const p = interpolate({ lat: 10, lon: 179.9999, ele: 1 }, { lat: 10, lon: -179.9999, ele: 3 }, 0.5);
-    expect(Math.abs(p.lon)).toBeCloseTo(180, 9);
-    expect(p.ele).toBe(2);
-  });
+  for (const method of ["geodesic", "haversine"] as const) {
+    it(`interpolates on the ${method} path: across 180 degrees, over the pole`, () => {
+      const across = interpolate({ lat: 10, lon: 179.9999, ele: 1 }, { lat: 10, lon: -179.9999, ele: 3 }, 0.5, method);
+      expect(Math.abs(across.lon)).toBeCloseTo(180, 9);
+      expect(across.ele).toBe(2);
+      expect(interpolate({ lat: 89.9, lon: 0, ele: null }, { lat: 89.9, lon: 180, ele: null }, 0.5, method).lat).toBeCloseTo(90, 9);
+      // on the path: d(a,m) = f * d(a,b) and d(m,b) = (1 - f) * d(a,b)
+      const a = { lat: 60, lon: 10, ele: null }, b = { lat: 60.3, lon: 10.6, ele: null };
+      const m = interpolate(a, b, 0.3, method), total = horizontalDistance(a, b, method);
+      expect(horizontalDistance(a, m, method)).toBeCloseTo(0.3 * total, 6);
+      expect(horizontalDistance(m, b, method)).toBeCloseTo(0.7 * total, 6);
+    });
+  }
 });
 
 describe("GPX reading outliers", () => {

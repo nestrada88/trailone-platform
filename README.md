@@ -111,7 +111,7 @@ The interface has five stages. Every value it shows is checked against an indepe
 
 Tolerances (`frontend/src/verify/tolerance.ts`): values copied from the file must match exactly; computed marker positions and elevations within 0.5 m; distances within 0.01 %.
 
-Known limitation: markers are interpolated linearly in latitude/longitude. Between two points that cross 180° of longitude, or very close to a pole, they leave the track; the review checks report this and block the export.
+Markers are placed on the path the distance method measures: the WGS-84 geodesic for `geodesic`, the great circle for `haversine` (elevation is interpolated linearly). This holds across 180° of longitude and near the poles; the review checks (R14–R16) confirm it for every marker.
 
 ## Using the REST API
 
@@ -223,6 +223,8 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
 The GPX uploader expects:
 
 - a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case)
+
+The output is always GPX 1.1. For GPX 1.0 input, what 1.1 has no element for is moved into `<extensions>` of the same element, with its text unchanged: track-point `<speed>` and `<course>` into Garmin `TrackPointExtension` v2 (`gpxtpx:speed`, `gpxtpx:course`; a value already in such an extension is kept); waypoint and route-point `<speed>` and `<course>` as the GPX 1.0 elements themselves (`gpx10:` namespace); private elements from other namespaces unchanged. The review check R17 confirms each value. XML is parsed with Python's standard library on every install (gpxpy would otherwise switch to lxml when it is present).
 - at least one track, and one track segment with at least two points
 - valid latitude and longitude for every point, in every track and segment
 - elevation is optional; when present it must be between -1000 and 9000 m (checked for every point)
