@@ -15,7 +15,14 @@ from xml.parsers import expat
 
 import gpxpy
 import gpxpy.gpx
+import gpxpy.parser
+from geographiclib.geodesic import Geodesic
 from geopy.distance import geodesic
+
+# gpxpy picks lxml whenever it is importable, so the parser (and its behaviour on
+# comments, namespaces and malformed input) would depend on what else is installed.
+# The API is built and tested with the standard library: pin it.
+gpxpy.parser.mod_etree = ET
 
 from app.core.exceptions import GPXProcessingError
 
@@ -279,6 +286,40 @@ def marker_label(distance_km: float, decimals: int, prefix: str) -> tuple[str, s
     return f'{prefix}_KM{text}', f'{distance_km:.{decimals}f} km Marker'
 
 
+def intermediate_position(lat1: float, lon1: float, lat2: float, lon2: float,
+                          fraction: float, method: str) -> tuple[float, float]:
+    """Point at ``fraction`` of the way from point 1 to point 2, on the path whose length
+    the distance method measures: the WGS-84 geodesic for 'geodesic', the great circle
+    for 'haversine'. A marker at fraction f of a pair's 3D length lies at fraction f of
+    its horizontal length (a straight 3D line projects proportionally).
+
+    Linear interpolation of latitude and longitude, used before, leaves that path:
+    across 180 degrees of longitude it lands on the far side of the globe, and near the
+    poles it bows off by metres.
+    """
+    if fraction <= 0:
+        return lat1, lon1
+    if fraction >= 1:
+        return lat2, lon2
+    if method == 'geodesic':
+        line = Geodesic.WGS84.InverseLine(lat1, lon1, lat2, lon2)
+        position = line.Position(fraction * line.s13)
+        return position['lat2'], position['lon2']
+    if method != 'haversine':
+        raise GPXProcessingError(f'Unsupported distance method: {method}')
+    phi1, lam1, phi2, lam2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    h = math.sin((phi2 - phi1) / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin((lam2 - lam1) / 2) ** 2
+    delta = 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))  # central angle
+    if delta < 1e-15:  # same horizontal position: only the elevation differs
+        return lat1, lon1
+    a = math.sin((1 - fraction) * delta) / math.sin(delta)
+    b = math.sin(fraction * delta) / math.sin(delta)
+    x = a * math.cos(phi1) * math.cos(lam1) + b * math.cos(phi2) * math.cos(lam2)
+    y = a * math.cos(phi1) * math.sin(lam1) + b * math.cos(phi2) * math.sin(lam2)
+    z = a * math.sin(phi1) + b * math.sin(phi2)
+    return math.degrees(math.atan2(z, math.hypot(x, y))), math.degrees(math.atan2(y, x))
+
+
 def resolve_distance_method(distance_method: str, dataset_size: int) -> str:
     """The method calculate_3d_distance uses for a track of ``dataset_size`` points."""
     if distance_method == 'auto':
@@ -406,9 +447,12 @@ def generate_waypoints(
         segments = [points]
     pairs = segment_pairs(segments)
 
+    method_used = resolve_distance_method(distance_method, len(points))
+
     def interpolate_point(p1, p2, fraction):
-        lat = p1.latitude + fraction * (p2.latitude - p1.latitude)
-        lon = p1.longitude + fraction * (p2.longitude - p1.longitude)
+        lat, lon = intermediate_position(
+            p1.latitude, p1.longitude, p2.latitude, p2.longitude, fraction, method_used
+        )
         if p1.elevation is None or p2.elevation is None:
             return lat, lon, None  # unknown, not 0 m
         ele = p1.elevation + fraction * (p2.elevation - p1.elevation)

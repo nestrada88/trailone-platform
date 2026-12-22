@@ -55,11 +55,8 @@ describe("real API output (fixtures)", () => {
 
     it(`${f.case}: review checks`, () => {
       const ids = failed(review(f).checks);
-      // Known API limitation: markers are interpolated linearly in latitude/longitude.
-      // Across 180 degrees that puts them near 0 degrees; 11 m from the pole the linear
-      // path bows off the shortest path between the two points by more than 0.5 m.
-      const known: Record<string, string[]> = { antimeridian: ["R14", "R16"], near_pole: ["R16"] };
-      expect(ids).toEqual(known[f.case] ?? []);
+      // Since W1 the antimeridian and near-pole cases pass too.
+      expect(ids).toEqual([]);
     });
   }
 
@@ -223,11 +220,19 @@ describe("arithmetic", () => {
     expect(distance3d({ ...a, ele: 0 }, { ...b, ele: 10 }, "geodesic")).toBeCloseTo(Math.hypot(110.62229407237123, 10), 12);
   });
 
-  it("interpolates across 180 degrees the short way", () => {
-    const p = interpolate({ lat: 10, lon: 179.9999, ele: 1 }, { lat: 10, lon: -179.9999, ele: 3 }, 0.5);
-    expect(Math.abs(p.lon)).toBeCloseTo(180, 9);
-    expect(p.ele).toBe(2);
-  });
+  for (const method of ["geodesic", "haversine"] as const) {
+    it(`interpolates on the ${method} path: across 180 degrees, over the pole`, () => {
+      const across = interpolate({ lat: 10, lon: 179.9999, ele: 1 }, { lat: 10, lon: -179.9999, ele: 3 }, 0.5, method);
+      expect(Math.abs(across.lon)).toBeCloseTo(180, 9);
+      expect(across.ele).toBe(2);
+      expect(interpolate({ lat: 89.9, lon: 0, ele: null }, { lat: 89.9, lon: 180, ele: null }, 0.5, method).lat).toBeCloseTo(90, 9);
+      // on the path: d(a,m) = f * d(a,b) and d(m,b) = (1 - f) * d(a,b)
+      const a = { lat: 60, lon: 10, ele: null }, b = { lat: 60.3, lon: 10.6, ele: null };
+      const m = interpolate(a, b, 0.3, method), total = horizontalDistance(a, b, method);
+      expect(horizontalDistance(a, m, method)).toBeCloseTo(0.3 * total, 6);
+      expect(horizontalDistance(m, b, method)).toBeCloseTo(0.7 * total, 6);
+    });
+  }
 });
 
 describe("GPX reading outliers", () => {

@@ -276,7 +276,8 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
     else if (e.ele !== null && w.ele !== null) worstEle = Math.max(worstEle, Math.abs(e.ele - w.ele));
     if (e.between) {
       const [a, b] = e.between;
-      const excess = horizontalDistance(a, w, "haversine") + horizontalDistance(w, b, "haversine") - horizontalDistance(a, b, "haversine");
+      // On the same path the distance was measured on (geodesic or great circle).
+      const excess = horizontalDistance(a, w, resolved) + horizontalDistance(w, b, resolved) - horizontalDistance(a, b, resolved);
       worstExcess = Math.max(worstExcess, excess);
     }
   }
