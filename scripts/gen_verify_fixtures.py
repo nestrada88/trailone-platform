@@ -42,6 +42,7 @@ RUNS = [
     ('near_pole', '0.005', 'haversine'),
     ('times', '0.1', 'auto'),
     ('gpx10', '0.4', 'auto'),
+    ('gpx10_fields', '0.1', 'auto'),
     ('source_waypoints', '0.25', 'auto'),
     ('shorter_than_step', '5', 'auto'),
     ('zero_length', '1', 'auto'),

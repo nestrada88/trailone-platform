@@ -29,7 +29,8 @@ function review(f: Fixture, output = f.output, overrides: Partial<Parameters<typ
   return reviewChecks({
     source, output: parseGpx(output), report: f.analysis, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method,
     headerCount: Number(f.headers.waypoints_generated), serverTotalM: Number(f.headers.total_distance_m),
-    serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total, ...overrides,
+    serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total,
+    sourceText: f.source, outputText: output, ...overrides,
   });
 }
 
@@ -37,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(18);
+    expect(FIXTURES.length).toBe(19);
   });
 
   for (const f of FIXTURES) {
@@ -59,6 +60,14 @@ describe("real API output (fixtures)", () => {
       expect(ids).toEqual([]);
     });
   }
+
+  it("GPX 1.0 speed, course and private elements are checked (R17)", () => {
+    const r17 = (name: string) => review(fixture(name)).checks.find(c => c.id === "R17");
+    expect(r17("gpx10_fields")?.status).toBe("pass");
+    expect(r17("gpx10_fields")?.expected).toBe("11 values, 6 elements") // 2 wpt + 2 rtept + 2 + 3 + 1 + 1 trkpt; root, wpt, rte, trk, trkseg, trkpt;
+    expect(r17("gpx10")?.status).toBe("na");
+    expect(r17("gaps")?.status).toBe("na");
+  });
 
   it("zero-length and shorter-than-step tracks mark position checks not applicable", () => {
     expect(review(fixture("zero_length")).checks.find(c => c.id === "R14")?.status).toBe("na");
@@ -121,6 +130,21 @@ describe("tampered output fails the check that guards it", () => {
     it(`${what} → ${id}`, () => {
       const ids = failed(review(fixture(BASE), mutate(transform)).checks);
       expect(ids).toContain(id);
+    });
+  }
+
+  const g10: [string, (doc: Document) => void][] = [
+    ["track point speed dropped", d => { const s = d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "speed")[0]; s.parentNode?.removeChild(s); }],
+    ["track point course changed", d => { d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "course")[0].textContent = "46"; }],
+    ["waypoint speed dropped", d => { const s = d.getElementsByTagNameNS("http://www.topografix.com/GPX/1/0", "speed")[0]; s.parentNode?.removeChild(s); }],
+    ["private element dropped", d => { const s = d.getElementsByTagNameNS("urn:x", "s")[0]; s.parentNode?.removeChild(s); }],
+    ["private attribute changed", d => { d.getElementsByTagNameNS("urn:x", "priv")[0].setAttribute("kind", "other"); }],
+    ["heart rate dropped from an existing extension", d => { const s = d.getElementsByTagNameNS("http://www.garmin.com/xmlschemas/TrackPointExtension/v2", "hr")[0]; s.parentNode?.removeChild(s); }],
+  ];
+  for (const [what, transform] of g10) {
+    it(`GPX 1.0: ${what} → R17`, () => {
+      const f = fixture("gpx10_fields");
+      expect(failed(review(f, mutate(transform, "gpx10_fields")).checks)).toEqual(["R17"]);
     });
   }
 

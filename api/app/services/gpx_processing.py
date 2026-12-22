@@ -112,11 +112,144 @@ def count_track_points(content: bytes, max_points: int) -> int:
 
 def parse_gpx_bytes(content: bytes):
     try:
-        return gpxpy.parse(content.decode('utf-8'))
+        gpx = gpxpy.parse(content.decode('utf-8'))
     except UnicodeDecodeError as exc:
         raise GPXProcessingError('GPX payload must be valid UTF-8 text.') from exc
     except Exception as exc:
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
+    if gpx.version == '1.0':
+        carry_gpx10_fields(gpx, content)
+    return gpx
+
+
+GPX10_NS = 'http://www.topografix.com/GPX/1/0'
+TPX_NS = 'http://www.garmin.com/xmlschemas/TrackPointExtension/v2'
+# Child order the TrackPointExtension v2 schema requires.
+TPX_ORDER = ('hr', 'atemp', 'wtemp', 'depth', 'cad', 'speed', 'course', 'bearing')
+_GPX10_POINTS = ('wpt', 'rtept', 'trkpt')
+_GPX10_CONTAINERS = ('gpx', 'rte', 'trk', 'trkseg')
+
+
+def _local(tag: str) -> tuple[str, str]:
+    """('{ns}name') -> (ns, name)."""
+    if tag.startswith('{'):
+        ns, name = tag[1:].split('}', 1)
+        return ns, name
+    return '', tag
+
+
+def carry_gpx10_fields(gpx, content: bytes) -> None:
+    """Keep what GPX 1.1 has no element for when a GPX 1.0 file is written as 1.1.
+
+    gpxpy reads <speed> and <course> but GPX 1.1 dropped them, and it ignores the
+    private (other-namespace) elements GPX 1.0 allows anywhere. Both were lost
+    silently. They now go into the 1.1 <extensions> of the same element, as written
+    in the file (text kept verbatim):
+    - <trkpt> speed and course -> Garmin TrackPointExtension v2 <speed>/<course>,
+      the only public 1.1 extension that defines them (m/s and degrees, as GPX 1.0);
+    - <wpt>/<rtept> speed and course -> the GPX 1.0 elements themselves, in the GPX
+      1.0 namespace (no public 1.1 extension defines them there);
+    - private elements of gpx, wpt, rte, rtept, trk, trkseg and trkpt -> unchanged.
+    The file is streamed once; point elements are cleared as they are read.
+    """
+    points = {kind: [] for kind in _GPX10_POINTS}  # per point: (speed, course, private[])
+    containers = {kind: [] for kind in _GPX10_CONTAINERS}  # per container: private[]
+    prefixes: dict[str, str] = {}
+    stack: list[str] = []
+    try:
+        for event, item in ET.iterparse(io.BytesIO(content), events=('start-ns', 'start', 'end')):
+            if event == 'start-ns':
+                prefix, uri = item
+                if prefix and uri not in (GPX10_NS,):
+                    prefixes.setdefault(uri, prefix)
+                continue
+            ns, name = _local(item.tag)
+            if event == 'start':
+                stack.append(name if ns == GPX10_NS else '')
+                continue
+            stack.pop()
+            if ns != GPX10_NS:
+                continue
+            parent = stack[-1] if stack else ''
+            if name in _GPX10_POINTS and parent in ('gpx', 'rte', 'trkseg'):
+                speed = course = None
+                private = []
+                for child in item:
+                    cns, cname = _local(child.tag)
+                    if cns == GPX10_NS and cname == 'speed':
+                        speed = (child.text or '').strip()
+                    elif cns == GPX10_NS and cname == 'course':
+                        course = (child.text or '').strip()
+                    elif cns != GPX10_NS:
+                        private.append(copy.deepcopy(child))
+                points[name].append((speed, course, private))
+                item.clear()
+            elif name in _GPX10_CONTAINERS:
+                containers[name].append(
+                    [copy.deepcopy(c) for c in item if _local(c.tag)[0] != GPX10_NS]
+                )
+    except ET.ParseError as exc:
+        raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
+
+    targets = {
+        'wpt': list(gpx.waypoints),
+        'rtept': [p for route in gpx.routes for p in route.points],
+        'trkpt': [p for track in gpx.tracks for seg in track.segments for p in seg.points],
+        'gpx': [gpx],
+        'rte': list(gpx.routes),
+        'trk': list(gpx.tracks),
+        'trkseg': [seg for track in gpx.tracks for seg in track.segments],
+    }
+    for kind, found in [*points.items(), *containers.items()]:
+        if len(found) != len(targets[kind]):
+            raise GPXProcessingError(
+                f'GPX 1.0 <{kind}> elements could not be matched for conversion '
+                f'({len(found)} in the file, {len(targets[kind])} parsed).'
+            )
+
+    used: set[str] = set()
+    for kind in _GPX10_POINTS:
+        for target, (speed, course, private) in zip(targets[kind], points[kind], strict=True):
+            if speed is None and course is None and not private:
+                continue
+            if kind == 'trkpt' and (speed is not None or course is not None):
+                tpx = next((e for e in private if e.tag == f'{{{TPX_NS}}}TrackPointExtension'), None)
+                if tpx is None:
+                    tpx = ET.Element(f'{{{TPX_NS}}}TrackPointExtension')
+                    private.insert(0, tpx)
+                for field, value in (('speed', speed), ('course', course)):
+                    if value is None or tpx.find(f'{{{TPX_NS}}}{field}') is not None:
+                        continue  # a value already in the extension is kept as is
+                    element = ET.Element(f'{{{TPX_NS}}}{field}')
+                    element.text = value
+                    rank = TPX_ORDER.index(field)
+                    position = sum(1 for c in tpx if _local(c.tag)[1] in TPX_ORDER[:rank])
+                    tpx.insert(position, element)
+                used.add(TPX_NS)
+            elif speed is not None or course is not None:
+                # GPX 1.0 order: course before speed
+                for field, value in (('course', course), ('speed', speed)):
+                    if value is not None:
+                        element = ET.Element(f'{{{GPX10_NS}}}{field}')
+                        element.text = value
+                        private.append(element)
+                used.add(GPX10_NS)
+            target.extensions.extend(private)
+            used.update(_local(e.tag)[0] for e in private)
+    for kind in _GPX10_CONTAINERS:
+        for target, private in zip(targets[kind], containers[kind], strict=True):
+            target.extensions.extend(private)
+            used.update(_local(e.tag)[0] for e in private)
+
+    names = {**prefixes, TPX_NS: 'gpxtpx', GPX10_NS: 'gpx10'}
+    for index, uri in enumerate(sorted(used - {''})):
+        prefix = names.get(uri) or f'ext{index}'
+        if re.fullmatch(r'ns\d+', prefix):  # reserved by ElementTree
+            prefix = f'x{prefix}'
+        while gpx.nsmap.get(prefix, uri) != uri:
+            prefix += '_'
+        gpx.nsmap[prefix] = uri
+        ET.register_namespace(prefix, uri)
 
 
 def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:

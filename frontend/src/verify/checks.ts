@@ -3,6 +3,7 @@
 import type { AnalyzeResponse, GeocodingSummary } from "../api/client";
 import { GeoPoint, Method, MethodChoice, horizontalDistance, resolveMethod } from "./geo";
 import { ParsedGpx, TrackPoint, Waypoint, parseTime, segmentsOf } from "./gpx";
+import { carriedInOutput, expectedFromGpx10, firstDifference } from "./gpx10";
 import { ExpectedMarker, SourceFacts, countDistanceMarkers, expectedMarkers, measureTrack } from "./measure";
 import { ELEVATION_STAT_M, MARKER_ELEVATION_M, MARKER_POSITION_M, ON_TRACK_EXCESS_M, withinTotal } from "./tolerance";
 
@@ -160,6 +161,9 @@ export interface ReviewInput {
   serverMethod: Method | null;
   geocoding: GeocodingSummary | null;
   estimateTotal: number;
+  /** raw documents, for what the parsed model does not hold (GPX 1.0 fields) */
+  sourceText: string;
+  outputText: string;
 }
 
 export interface ReviewResult {
@@ -289,6 +293,18 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
       "interpolated between the two track points", worstEle === Infinity ? "elevation present/absent mismatch" : `largest difference ${m(worstEle)}`));
     checks.push(check("R16", `Markers lie on the track (≤ ${ON_TRACK_EXCESS_M} m off)`, missing === 0 && worstExcess <= ON_TRACK_EXCESS_M,
       "on the segment between their two track points", `largest deviation ${m(worstExcess)}`));
+  }
+
+  const carried = expectedFromGpx10(input.sourceText);
+  const count = (m: Map<string, string[]>) => [...m.values()].reduce((n, v) => n + v.length, 0);
+  if (!carried || (carried.fields.size === 0 && carried.privates.size === 0)) {
+    checks.push(na("R17", "GPX 1.0 speed, course and private elements kept", carried ? "None in this GPX 1.0 file" : "The source is not GPX 1.0"));
+  } else {
+    const found = carriedInOutput(input.outputText, source.waypoints.length);
+    const difference = firstDifference(carried.fields, found.fields) ?? firstDifference(carried.privates, found.privates);
+    checks.push(check("R17", "GPX 1.0 speed, course and private elements kept (in <extensions>)", difference === null,
+      `${count(carried.fields)} values, ${count(carried.privates)} elements`,
+      difference ?? `${count(found.fields)} values, ${count(found.privates)} elements`));
   }
   return { checks, expected, generated };
 }
