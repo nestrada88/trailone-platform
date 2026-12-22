@@ -1,5 +1,10 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
+import { Check, ReviewResult, allPass, estimate, importChecks, reviewChecks, summarize } from "../verify/checks";
+import { ParsedGpx, parseGpx } from "../verify/gpx";
+import { SourceFacts, sourceFacts } from "../verify/measure";
+import { sha256Hex } from "../verify/sha256";
+import CheckList from "./CheckList";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
 const stages = [
@@ -15,9 +20,11 @@ type GeneratedOutput = {
   filename: string;
   count: number;
   trackPoints: number;
-  waypointNames: string[];
   geocoding: GeocodingSummary | null;
+  review: ReviewResult;
 };
+
+type SourceState = { parsed: ParsedGpx; facts: SourceFacts; checks: Check[] };
 
 function fileSize(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -31,59 +38,31 @@ function elapsedLabel(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 function displayMeters(value: number): string {
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value)} m`;
+  return `${numberFormat.format(value)} m`;
 }
-
-async function verifyOutput(
-  blob: Blob,
-  filename: string,
-  generatedHeader: string | null,
-  originalPoints: number,
-  sourceFile: File
-): Promise<GeneratedOutput> {
-  const parser = new DOMParser();
-  const sourceXml = parser.parseFromString(await sourceFile.text(), "application/xml");
-  if (sourceXml.getElementsByTagName("parsererror").length || sourceXml.documentElement.localName !== "gpx") {
-    throw new Error("Source GPX could not be re-read for marker verification.");
-  }
-  const originalWaypointCount = sourceXml.getElementsByTagNameNS("*", "wpt").length;
-  const xml = parser.parseFromString(await blob.text(), "application/xml");
-  if (xml.getElementsByTagName("parsererror").length || xml.documentElement.localName !== "gpx") {
-    throw new Error("Generated output could not be parsed as GPX XML. Export has been stopped.");
-  }
-
-  const waypoints = Array.from(xml.getElementsByTagNameNS("*", "wpt"));
-  const trackPoints = xml.getElementsByTagNameNS("*", "trkpt").length;
-  if (trackPoints !== originalPoints) {
-    throw new Error(`Track point verification failed: expected ${originalPoints}, received ${trackPoints}. Export has been stopped.`);
-  }
-  const generatedCount = waypoints.length - originalWaypointCount;
-  if (generatedCount < 0 || generatedHeader === null || Number(generatedHeader) !== generatedCount) {
-    throw new Error("Generated waypoint count is inconsistent with the source file or API metadata. Export has been stopped.");
-  }
-  return {
-    blob,
-    filename,
-    count: generatedCount,
-    trackPoints,
-    waypointNames: waypoints.slice(originalWaypointCount).map(
-      element => element.getElementsByTagNameNS("*", "name")[0]?.textContent ?? "Unnamed marker"
-    ),
-    geocoding: null,
-  };
+function displayKm(metres: number): string {
+  return `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(metres / 1000)} km`;
 }
+function displayDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+const coordinate = (lat: number, lon: number) => `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
 
 export default function GuidedGPXWorkflow() {
   const [stage, setStage] = useState<Stage>(0);
   const [maxReached, setMaxReached] = useState<Stage>(0);
   const [file, setFile] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
+  const [source, setSource] = useState<SourceState | null>(null);
   const [prefix, setPrefix] = useState("TRK");
   const [interval, setIntervalValue] = useState("1");
   const [method, setMethod] = useState<DistanceMethod>("auto");
   const [reverseGeocode, setReverseGeocode] = useState(false);
   const [output, setOutput] = useState<GeneratedOutput | null>(null);
+  const [digest, setDigest] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -95,14 +74,21 @@ export default function GuidedGPXWorkflow() {
   const [elapsed, setElapsed] = useState(0);
 
   const intervalNumber = Number(interval);
-  const configurationValid = /^[A-Z]{3,6}$/.test(prefix) && interval.trim() !== "" && Number.isFinite(intervalNumber) && intervalNumber > 0 && intervalNumber <= 100;
-  const accessible: boolean[] = [true, analysis !== null, analysis !== null && configurationValid, output !== null, output !== null && confirmed];
+  const formatValid = /^[A-Z]{3,6}$/.test(prefix) && interval.trim() !== "" && Number.isFinite(intervalNumber) && intervalNumber > 0 && intervalNumber <= 100;
+  const plan = useMemo(
+    () => (analysis && source && formatValid ? estimate(analysis, source.facts, intervalNumber, method, reverseGeocode) : null),
+    [analysis, source, formatValid, intervalNumber, method, reverseGeocode]
+  );
+  const importOk = source !== null && allPass(source.checks);
+  const configurationValid = formatValid && plan !== null && !plan.overCap;
+  const reviewOk = output !== null && allPass(output.review.checks);
+  const accessible: boolean[] = [true, analysis !== null && importOk, analysis !== null && importOk && configurationValid, output !== null, output !== null && reviewOk && confirmed];
 
   function clearFeedback() { setError(""); setNotice(""); }
-  function invalidateOutput() { setOutput(null); setConfirmed(false); }
+  function invalidateOutput() { setOutput(null); setConfirmed(false); setDigest(null); }
   function chooseFile(next: File | null) {
     fileVersion.current += 1;
-    clearFeedback(); setFile(next); setAnalysis(null); invalidateOutput(); setStage(0); setMaxReached(0);
+    clearFeedback(); setFile(next); setAnalysis(null); setSource(null); invalidateOutput(); setStage(0); setMaxReached(0);
     if (next && !next.name.toLowerCase().endsWith(".gpx")) setError("Choose a file with the .gpx extension.");
     else if (next && next.size > MAX_UPLOAD_BYTES) setError(tooLargeMessage(next));
   }
@@ -119,10 +105,18 @@ export default function GuidedGPXWorkflow() {
     try {
       const result = await analyzeGpx(file);
       if (version !== fileVersion.current) return; // another file was chosen meanwhile
+      // The browser reads the same file itself and checks every value the API reported.
+      const parsed = parseGpx(await file.text());
+      const facts = sourceFacts(parsed);
+      const checks = importChecks(result, facts);
+      if (version !== fileVersion.current) return;
       setAnalysis(result);
+      setSource({ parsed, facts, checks });
       invalidateOutput();
       setStage(1); setMaxReached(1);
-      setNotice("GPX validation completed. Review the analysis and configure marker generation.");
+      const { passed, failed } = summarize(checks);
+      if (failed) setError(`${failed} import check(s) failed: the API's analysis does not match the file. Continuing is blocked.`);
+      else setNotice(`GPX validated: ${passed} import checks passed. Review the source track and configure marker generation.`);
     } catch (cause) {
       if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "GPX validation failed.");
@@ -131,12 +125,14 @@ export default function GuidedGPXWorkflow() {
 
   function submitConfiguration() {
     clearFeedback();
-    if (!configurationValid) { setError("Prefix must contain 3–6 uppercase letters; interval must be greater than 0 and no more than 100 km."); return; }
+    if (!formatValid) { setError("Prefix must contain 3–6 uppercase letters; interval must be greater than 0 and no more than 100 km."); return; }
+    if (!importOk) { setError("Import checks failed; generation is blocked."); return; }
+    if (plan?.overCap) { setError(`This interval would create ${plan.total.toLocaleString()} waypoints; the maximum is ${plan.cap.toLocaleString()}.`); return; }
     setStage(2); setMaxReached(2);
   }
 
   async function createOutput() {
-    if (!file || !analysis || !configurationValid) { setError("A validated GPX file and a valid configuration are required."); return; }
+    if (!file || !analysis || !source || !plan || !configurationValid) { setError("A validated GPX file and a valid configuration are required."); return; }
     setBusy(true); clearFeedback(); invalidateOutput();
     const version = fileVersion.current;
     setProgress(null); setElapsed(0);
@@ -145,29 +141,56 @@ export default function GuidedGPXWorkflow() {
     const onProgress = (next: GenerationProgress) => { if (version === fileVersion.current) setProgress(next); };
     try {
       const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode, onProgress);
-      const verified = await verifyOutput(response.blob, response.filename ?? "trailone_waypoints.gpx", response.generatedCount, analysis.total_points, file);
+      const outputGpx = parseGpx(await response.blob.text());
+      const review = reviewChecks({
+        source: source.parsed, output: outputGpx, report: analysis, prefix, stepKm: intervalNumber, method,
+        headerCount: response.generatedCount === null ? null : Number(response.generatedCount),
+        serverTotalM: response.totalDistanceM, serverMethod: response.distanceMethod,
+        geocoding: response.geocoding, estimateTotal: plan.total,
+      });
       if (version !== fileVersion.current) return; // defensive: the file cannot change while busy today
-      const result = { ...verified, geocoding: response.geocoding };
-      setOutput(result); setStage(3); setMaxReached(3);
-      setNotice("GPX generated and structurally checked. Review the output before export.");
+      setOutput({
+        blob: response.blob, filename: response.filename ?? "trailone_waypoints.gpx", count: review.generated.length,
+        trackPoints: outputGpx.tracks.flat(2).length, geocoding: response.geocoding, review,
+      });
+      setStage(3); setMaxReached(3);
+      const { passed, failed } = summarize(review.checks);
+      if (failed) setError(`${failed} review check(s) failed. Export is blocked; see the failed checks below.`);
+      else setNotice(`GPX generated and verified: ${passed} review checks passed. Review the output before export.`);
     } catch (cause) {
       if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "Waypoint generation failed.");
     } finally { window.clearInterval(timer); setProgress(null); setBusy(false); }
   }
 
+  async function openExport() {
+    if (!output || !reviewOk || !confirmed) return;
+    setMaxReached(4); setStage(4); clearFeedback();
+    const blob = output.blob;
+    setDigest(null);
+    try {
+      const hex = await sha256Hex(blob);
+      setDigest(current => (current === null ? hex : current));
+    } catch {
+      setError("The SHA-256 fingerprint could not be computed.");
+    }
+  }
+
   function exportFile() {
-    if (!output || !confirmed) { setError("Review confirmation is required before export."); return; }
+    if (!output || !confirmed || !reviewOk) { setError("Review confirmation is required before export."); return; }
     clearFeedback();
     const url = URL.createObjectURL(output.blob);
     const anchor = document.createElement("a");
     anchor.href = url; anchor.download = output.filename;
     document.body.append(anchor); anchor.click(); anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);
-    setNotice(`Export requested for ${output.filename}. Check your browser's download manager to confirm the file was saved.`);
+    setNotice(`Export requested for ${output.filename}. Check your browser's download manager to confirm the file was saved, and compare its SHA-256 with the value shown.`);
   }
 
   const elevation = analysis?.elevation_statistics ?? null;
+  const facts = source?.facts ?? null;
+  const autoMethod = analysis?.distance.auto_method ?? "geodesic";
+  const autoTotal = analysis ? (analysis.distance[autoMethod]?.total_distance_m ?? null) : null;
 
   return (
     <div className="workflow-layout">
@@ -184,7 +207,7 @@ export default function GuidedGPXWorkflow() {
             </li>
           ))}
         </ol>
-        <div className="navigation-note"><strong>Working principle</strong><p>Process route data deliberately. Generated coordinates and markers require navigation review.</p></div>
+        <div className="navigation-note"><strong>Working principle</strong><p>Every value shown is checked against an independent reading of your file. A failed check blocks the next step.</p></div>
       </nav>
 
       <section className="workflow-panel" aria-labelledby="stage-title">
@@ -192,11 +215,11 @@ export default function GuidedGPXWorkflow() {
           <p className="eyebrow">STAGE {String(stage + 1).padStart(2, "0")} / 05</p>
           <h2 id="stage-title">{stages[stage].label}</h2>
           <p className="stage-detail">{[
-            "Load a GPX track and validate its structure and elevation information.",
-            "Define waypoint naming and interval behavior before generation.",
-            "Generate the enriched GPX and perform initial structural checks.",
-            "Check the generated marker list and confirm the original track point count.",
-            "Save the reviewed GPX to your device."
+            "Load a GPX track. The API analyses it and the browser checks the analysis against its own reading of the file.",
+            "Check the source track, then set the marker rules. The estimate shows the result before anything is generated.",
+            "Generate the enriched GPX. The result is verified before review.",
+            "Every track point, kept waypoint and generated marker is checked against the source file.",
+            "Save the verified GPX to your device."
           ][stage]}</p>
         </div>
 
@@ -211,28 +234,53 @@ export default function GuidedGPXWorkflow() {
           <div className="button-row"><button className="primary-button" disabled={busy || !file || file.size > MAX_UPLOAD_BYTES} onClick={importFile} type="button">{busy ? "Validating…" : "Validate GPX"}<span aria-hidden="true">→</span></button></div>
         </div>}
 
-        {stage === 1 && analysis && <div className="stage-content">
+        {stage === 1 && analysis && facts && source && <div className="stage-content">
           <section className="analysis-summary" aria-labelledby="analysis-title"><h3 id="analysis-title">SOURCE TRACK / ANALYSIS</h3>
             <div className="metric-grid">
               <div className="metric"><span>Track points</span><strong>{analysis.total_points.toLocaleString()}</strong><small>points</small></div>
+              <div className="metric"><span>Distance ({autoMethod})</span><strong>{autoTotal === null ? "—" : displayKm(autoTotal)}</strong><small>3D, within segments</small></div>
               <div className="metric"><span>Positive elevation</span><strong>{elevation ? displayMeters(elevation.total_ascent) : "—"}</strong><small>ascent</small></div>
               <div className="metric"><span>Negative elevation</span><strong>{elevation ? displayMeters(elevation.total_descent) : "—"}</strong><small>descent</small></div>
+              <div className="metric"><span>Elevation coverage</span><strong>{analysis.points_with_elevation.toLocaleString()} / {analysis.total_points.toLocaleString()}</strong><small>points with elevation</small></div>
+              <div className="metric"><span>Segment gaps</span><strong>{analysis.distance.gap_count}</strong><small>{displayKm(analysis.distance.haversine.gap_distance_m)} excluded</small></div>
             </div>
-            <div className="summary-footer">{analysis.tracks} track(s) / {analysis.segments} segment(s) / {elevation ? <>Min {displayMeters(elevation.min_elevation)} / Max {displayMeters(elevation.max_elevation)}</> : "No elevation data: highest and lowest point markers will be omitted"}</div>
+            <dl className="key-value summary-details">
+              <div><dt>Tracks / segments</dt><dd>{analysis.tracks} / {analysis.segments}</dd></div>
+              <div><dt>Elevation min / max</dt><dd>{elevation ? `${displayMeters(elevation.min_elevation)} / ${displayMeters(elevation.max_elevation)}` : "No elevation data: highest and lowest point markers will be omitted"}</dd></div>
+              <div><dt>Start</dt><dd>{coordinate(analysis.start_point.latitude, analysis.start_point.longitude)}</dd></div>
+              <div><dt>End</dt><dd>{coordinate(analysis.end_point.latitude, analysis.end_point.longitude)}</dd></div>
+              <div><dt>Bounds</dt><dd>{coordinate(analysis.bounds.min_latitude, analysis.bounds.min_longitude)} → {coordinate(analysis.bounds.max_latitude, analysis.bounds.max_longitude)}</dd></div>
+              <div><dt>Recorded time (UTC)</dt><dd>{analysis.time ? `${analysis.time.first} → ${analysis.time.last} (${displayDuration(Date.parse(analysis.time.last) - Date.parse(analysis.time.first))})` : "No timestamps in the file"}</dd></div>
+              <div><dt>Waypoints already in the file</dt><dd>{analysis.source_waypoints} (kept unchanged)</dd></div>
+            </dl>
+            {analysis.points_with_elevation > 0 && analysis.points_with_elevation < analysis.total_points && <p className="notice-band">Only {analysis.points_with_elevation.toLocaleString()} of {analysis.total_points.toLocaleString()} points have an elevation. Ascent, descent, minimum and maximum cover those points only; markers between points without elevation get no elevation.</p>}
+            {analysis.time && analysis.time.backward_steps > 0 && <p className="notice-band">{analysis.time.backward_steps} timestamp(s) go backwards. The recording order may be inconsistent; distances follow the point order in the file.</p>}
           </section>
+          <CheckList title="IMPORT CHECKS / API VS BROWSER" checks={source.checks} />
           <div className="form-grid">
             <div className="form-field"><label className="form-label" htmlFor="prefix">Waypoint prefix</label><input id="prefix" value={prefix} maxLength={6} minLength={3} pattern="[A-Z]{3,6}" onChange={e => {changeConfig(); setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6));}} aria-describedby="prefix-help"/><p className="field-help" id="prefix-help">3–6 uppercase letters. Example: LCST.</p></div>
             <div className="form-field"><label className="form-label" htmlFor="interval">Waypoint interval <span className="unit">KM</span></label><input id="interval" type="number" min="0.000001" max="100" step="any" value={interval} onChange={e => {changeConfig(); setIntervalValue(e.target.value);}} aria-describedby="interval-help"/><p className="field-help" id="interval-help">Greater than 0 and at most 100 km.</p></div>
-            <div className="form-field full-span"><label className="form-label" htmlFor="method">Distance calculation</label><select id="method" value={method} onChange={e => {changeConfig(); setMethod(e.target.value as DistanceMethod);}}><option value="auto">Automatic — recommended</option><option value="geodesic">Geodesic</option><option value="haversine">Haversine</option></select><p className="field-help">Automatic selection delegates algorithm selection to the existing GPX engine.</p></div>
+            <div className="form-field full-span"><label className="form-label" htmlFor="method">Distance calculation</label><select id="method" value={method} onChange={e => {changeConfig(); setMethod(e.target.value as DistanceMethod);}}><option value="auto">Automatic — {autoMethod} for this track</option><option value="geodesic">Geodesic</option><option value="haversine">Haversine</option></select><p className="field-help">Automatic uses geodesic up to 50,000 points and haversine above.</p></div>
             <div className="form-field full-span"><label className="confirm-control"><input type="checkbox" checked={reverseGeocode} onChange={e => {changeConfig(); setReverseGeocode(e.target.checked);}} aria-describedby="geocode-help"/><span>Reverse-geocode waypoint coordinates (online)</span></label><p className="field-help" id="geocode-help">{GEOCODING_NOTICE}</p></div>
           </div>
-          <div className="button-row"><button className="secondary-button" onClick={() => navigate(0)}>← Back</button><button className="primary-button" onClick={submitConfiguration}>Continue <span aria-hidden="true">→</span></button></div>
+          {plan && <section className="analysis-summary estimate" aria-labelledby="estimate-title"><h3 id="estimate-title">ESTIMATE / BEFORE GENERATION</h3>
+            <dl className="key-value summary-details">
+              <div><dt>Method used</dt><dd>{plan.method}</dd></div>
+              <div><dt>Distance basis</dt><dd>{displayKm(plan.totalM)} ({plan.totalSource === "server" ? "API analysis, checked" : "browser figure; the API computes it at generation"})</dd></div>
+              <div><dt>Distance markers</dt><dd>{plan.markers.toLocaleString()}</dd></div>
+              <div><dt>Fixed points</dt><dd>{plan.fixed} (trail head, trail end{plan.totalM > 0 ? ", halfway" : ""}{facts.pointsWithElevation ? ", highest, lowest" : ""})</dd></div>
+              <div><dt>Total waypoints</dt><dd>{plan.total.toLocaleString()} of at most {plan.cap.toLocaleString()}</dd></div>
+              {reverseGeocode && <div><dt>Place-name lookups</dt><dd>{plan.geocodePlanned.toLocaleString()} planned{plan.geocodeSkipped ? `, ${plan.geocodeSkipped.toLocaleString()} skipped (limit ${analysis.limits.reverse_geocode_max_waypoints})` : ""}; at least {elapsedLabel(Math.ceil(plan.geocodeMinSeconds))}, stopped at {elapsedLabel(Math.floor(plan.geocodeBudgetS))}</dd></div>}
+            </dl>
+            {plan.overCap && <p className="notice-band" role="alert">Over the maximum of {plan.cap.toLocaleString()} waypoints.{plan.minimumStepKm !== null ? ` Use an interval of at least ${plan.minimumStepKm} km.` : ""}</p>}
+          </section>}
+          <div className="button-row"><button className="secondary-button" onClick={() => navigate(0)}>← Back</button><button className="primary-button" onClick={submitConfiguration} disabled={!importOk || (plan?.overCap ?? false)}>Continue <span aria-hidden="true">→</span></button></div>
         </div>}
 
-        {stage === 2 && analysis && <div className="stage-content">
+        {stage === 2 && analysis && plan && <div className="stage-content">
           <h3 className="section-title">GENERATION PARAMETERS</h3>
-          <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method}</dd></div><div><dt>Reverse geocoding</dt><dd>{reverseGeocode ? "On · online" : "Off"}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div></dl>
-          <p className="notice-band">No download will start at generation. The resulting file is inspected during the Review stage.{reverseGeocode ? " Reverse geocoding adds at least 1 second per waypoint." : ""}</p>
+          <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method === "auto" ? `auto (${plan.method})` : method}</dd></div><div><dt>Reverse geocoding</dt><dd>{reverseGeocode ? "On · online" : "Off"}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div><div><dt>Expected waypoints</dt><dd>{plan.total.toLocaleString()}</dd></div></dl>
+          <p className="notice-band">No download will start at generation. The resulting file is verified, then inspected during the Review stage.{reverseGeocode ? " Reverse geocoding adds at least 1 second per waypoint." : ""}</p>
           {busy && reverseGeocode && (
             <div className="geocode-progress">
               <progress aria-label="Place names looked up" max={progress && progress.total > 0 ? progress.total : undefined} value={progress && progress.total > 0 ? progress.done : undefined} />
@@ -243,18 +291,27 @@ export default function GuidedGPXWorkflow() {
         </div>}
 
         {stage === 3 && output && <div className="stage-content">
-          <div className="metric-grid"><div className="metric"><span>Generated waypoints</span><strong>{output.count.toLocaleString()}</strong><small>GPX marker elements</small></div><div className="metric"><span>Original track points</span><strong>{analysis?.total_points.toLocaleString()}</strong><small>source file</small></div><div className="metric"><span>Output track points</span><strong>{output.trackPoints.toLocaleString()}</strong><small>count verified</small></div></div>
+          <div className="metric-grid"><div className="metric"><span>Generated waypoints</span><strong>{output.count.toLocaleString()}</strong><small>expected {output.review.expected.length.toLocaleString()}</small></div><div className="metric"><span>Original track points</span><strong>{analysis?.total_points.toLocaleString()}</strong><small>source file</small></div><div className="metric"><span>Output track points</span><strong>{output.trackPoints.toLocaleString()}</strong><small>compared point by point</small></div></div>
           {output.geocoding && <p className="field-help">Reverse geocoding: {describeGeocoding(output.geocoding)}.</p>}
+          <CheckList title="REVIEW CHECKS / OUTPUT VS SOURCE" checks={output.review.checks} />
           <h3 className="section-title">GENERATED MARKERS</h3>
-          <ol className="marker-list">{output.waypointNames.slice(0, 15).map((name, index) => <li key={`${index}-${name}`}><span className="marker-index">{String(index+1).padStart(2,"0")}</span><span>{name}</span></li>)}</ol>
-          {output.count > 15 && <p className="field-help">Showing first 15 of {output.count} waypoints. Full marker data is contained in the GPX export.</p>}
-          <label className="confirm-control"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/><span>I have reviewed the output summary. The structural checks do not replace independent navigation verification.</span></label>
-          <div className="button-row"><button className="secondary-button" onClick={() => navigate(2)}>← Back</button><button className="primary-button" disabled={!confirmed} onClick={() => {setMaxReached(4); setStage(4); clearFeedback();}}>Proceed to export <span aria-hidden="true">→</span></button></div>
+          <div className="table-scroll marker-table-scroll">
+            <table className="check-table marker-table">
+              <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Along track</th><th scope="col">Latitude, longitude</th><th scope="col">Elevation</th><th scope="col">Description</th></tr></thead>
+              <tbody>{output.review.generated.map((w, index) => {
+                const expected = output.review.expected.find(e => e.name === (w.name ?? "").trim());
+                return <tr key={`${index}-${w.name}`}><td className="marker-index">{String(index + 1).padStart(2, "0")}</td><td>{w.name}</td><td>{expected ? displayKm(expected.atM) : "—"}</td><td>{coordinate(w.lat, w.lon)}</td><td>{w.ele === null ? "—" : displayMeters(w.ele)}</td><td>{w.desc}</td></tr>;
+              })}</tbody>
+            </table>
+          </div>
+          <label className="confirm-control"><input type="checkbox" checked={confirmed} disabled={!reviewOk} onChange={event => setConfirmed(event.target.checked)}/><span>{reviewOk ? "I have reviewed the verified output. The checks do not replace independent navigation verification in the field." : "Confirmation is blocked: one or more review checks failed."}</span></label>
+          <div className="button-row"><button className="secondary-button" onClick={() => navigate(2)}>← Back</button><button className="primary-button" disabled={!confirmed || !reviewOk} onClick={openExport}>Proceed to export <span aria-hidden="true">→</span></button></div>
         </div>}
 
         {stage === 4 && output && <div className="stage-content">
           <div className="export-panel"><span className="export-glyph" aria-hidden="true">GPX</span><div><strong>{output.filename}</strong><p>{fileSize(output.blob.size)} · {output.count} waypoints · GPX XML</p></div></div>
-          <p className="field-help">Your browser will prompt you to save this file or place it in its configured download location.</p>
+          <dl className="key-value"><div><dt>SHA-256</dt><dd className="digest">{digest ?? "Computing…"}</dd></div></dl>
+          <p className="field-help">The fingerprint is of the exact file being downloaded. To confirm the saved copy, run <code>sha256sum</code> on it and compare.</p>
           <div className="button-row"><button className="secondary-button" onClick={() => navigate(3)}>← Review</button><button className="primary-button" onClick={exportFile}>Download GPX <span aria-hidden="true">↓</span></button></div>
         </div>}
         <div className="panel-bottom"><span>TRAILONE / GPX TOOLKIT</span><span>STEP {stage + 1} OF 5</span></div>

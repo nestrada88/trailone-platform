@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import copy
 import io
+import itertools
 import math
 import re
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 from xml.parsers import expat
@@ -278,6 +279,105 @@ def marker_label(distance_km: float, decimals: int, prefix: str) -> tuple[str, s
     return f'{prefix}_KM{text}', f'{distance_km:.{decimals}f} km Marker'
 
 
+def resolve_distance_method(distance_method: str, dataset_size: int) -> str:
+    """The method calculate_3d_distance uses for a track of ``dataset_size`` points."""
+    if distance_method == 'auto':
+        return 'haversine' if dataset_size > AUTO_METHOD_THRESHOLD else 'geodesic'
+    if distance_method not in ('geodesic', 'haversine'):
+        raise GPXProcessingError("Invalid distance method. Allowed values: 'auto', 'geodesic', 'haversine'.")
+    return distance_method
+
+
+def segment_pairs(segments) -> list:
+    """Consecutive point pairs inside each segment, in order; no pair spans a gap."""
+    return [
+        (segment_points[i - 1], segment_points[i])
+        for segment_points in segments
+        for i in range(1, len(segment_points))
+    ]
+
+
+def measure_track(segments, distance_method: str, dataset_size: int) -> dict:
+    """Track distance exactly as generate_waypoints measures it, plus the skipped gaps.
+
+    ``total_distance_m`` is the same sum, in the same order, that places the markers.
+    ``gap_distance_m`` is the 3D distance from the end of each segment to the start of
+    the next one: excluded from the track distance, reported so it can be checked.
+    """
+    method = resolve_distance_method(distance_method, dataset_size)
+    total = sum(
+        calculate_3d_distance(p1, p2, method, dataset_size=dataset_size)[0]
+        for p1, p2 in segment_pairs(segments)
+    )
+    gaps = [
+        calculate_3d_distance(segments[i - 1][-1], segments[i][0], method, dataset_size=dataset_size)[0]
+        for i in range(1, len(segments))
+    ]
+    return {
+        'method': method,
+        'total_distance_m': total,
+        'gap_count': len(gaps),
+        'gap_distance_m': sum(gaps),
+    }
+
+
+def _utc_iso(value: datetime) -> str:
+    """GPX times are UTC; a time without an offset is read as UTC (GPX 1.1 schema)."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat().replace('+00:00', 'Z')
+
+
+def describe_source(gpx, parsed: dict) -> dict:
+    """Facts read from the file itself, for display and for independent checking."""
+    points = parsed['points']
+
+    def endpoint(point) -> dict:
+        return {'latitude': point.latitude, 'longitude': point.longitude, 'elevation': point.elevation}
+
+    timed = [point.time for point in points if point.time is not None]
+    times = None
+    if timed:
+        utc = [t if t.tzinfo is not None else t.replace(tzinfo=UTC) for t in timed]
+        times = {
+            'points_with_time': len(timed),
+            'first': _utc_iso(timed[0]),
+            'last': _utc_iso(timed[-1]),
+            # Steps where a point is timed earlier than the timed point before it.
+            'backward_steps': sum(1 for a, b in itertools.pairwise(utc) if b < a),
+        }
+    return {
+        'points_with_elevation': sum(1 for point in points if point.elevation is not None),
+        'source_waypoints': len(gpx.waypoints),
+        'start_point': endpoint(points[0]),
+        'end_point': endpoint(points[-1]),
+        'bounds': {
+            'min_latitude': min(point.latitude for point in points),
+            'min_longitude': min(point.longitude for point in points),
+            'max_latitude': max(point.latitude for point in points),
+            'max_longitude': max(point.longitude for point in points),
+        },
+        'time': times,
+    }
+
+
+def count_distance_markers(total_distance_m: float, step_m: float) -> int:
+    """Markers the placement loop below creates: the largest k with k * step_m <= total.
+
+    Not ``total // step_m``: floor division is exact, while the loop compares the
+    rounded product ``k * step_m``, which can equal the total when the exact product
+    is slightly larger (then the loop places one more marker than // predicts).
+    """
+    if step_m <= 0 or total_distance_m <= 0:
+        return 0
+    k = int(total_distance_m // step_m)
+    while (k + 1) * step_m <= total_distance_m:
+        k += 1
+    while k > 0 and k * step_m > total_distance_m:
+        k -= 1
+    return k
+
+
 def generate_waypoints(
     points,
     prefix: str,
@@ -285,6 +385,7 @@ def generate_waypoints(
     distance_method: str = 'auto',
     segments=None,
     max_waypoints: int | None = None,
+    report: dict | None = None,
 ):
     """Generate markers along the track.
 
@@ -295,18 +396,15 @@ def generate_waypoints(
     ``max_waypoints`` caps the total count (markers plus the fixed trail head, halfway,
     trail end, highest and lowest points); a request over it is refused before any
     waypoint is created.
+
+    ``report``, when given, receives ``total_distance_m`` and ``distance_method_used``.
     """
     waypoints = []
     if not points or len(points) < 2:
         return waypoints
     if segments is None:
         segments = [points]
-    # Consecutive point pairs inside each segment; no pair spans a gap.
-    pairs = [
-        (segment_points[i - 1], segment_points[i])
-        for segment_points in segments
-        for i in range(1, len(segment_points))
-    ]
+    pairs = segment_pairs(segments)
 
     def interpolate_point(p1, p2, fraction):
         lat = p1.latitude + fraction * (p2.latitude - p1.latitude)
@@ -334,6 +432,9 @@ def generate_waypoints(
 
     cumulative_distance = 0.0
     total_distance = sum(segment_distances)
+    if report is not None:
+        report['total_distance_m'] = total_distance
+        report['distance_method_used'] = resolve_distance_method(distance_method, dataset_size)
     halfway_distance = total_distance / 2
     step_meters = step_size * 1000
     decimals = marker_decimals(step_size)
@@ -344,7 +445,7 @@ def generate_waypoints(
             + (1 if total_distance > 0 else 0)  # halfway
             + (2 if highest_point is not None else 0)  # highest, lowest
         )
-        planned = int(total_distance // step_meters) + fixed_count
+        planned = count_distance_markers(total_distance, step_meters) + fixed_count
         if planned > max_waypoints:
             marker_room = max_waypoints - fixed_count
             if marker_room <= 0:
@@ -708,4 +809,22 @@ def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
         'gpx': gpx,
         'parsed': parsed,
         'elevation_statistics': elevation_stats,
+    }
+
+
+def measure_for_analysis(parsed: dict) -> dict:
+    """Distances for the Configure estimate: haversine always; geodesic only where
+    'auto' would choose it (<= AUTO_METHOD_THRESHOLD points), because geodesic costs
+    about 90 microseconds per point pair and the full figure comes with generation."""
+    size = parsed['total_points']
+    segments = parsed['segment_points']
+    haversine = measure_track(segments, 'haversine', size)
+    geodesic_measure = measure_track(segments, 'geodesic', size) if size <= AUTO_METHOD_THRESHOLD else None
+    return {
+        'auto_method': resolve_distance_method('auto', size),
+        'gap_count': haversine['gap_count'],
+        'haversine': {k: haversine[k] for k in ('total_distance_m', 'gap_distance_m')},
+        'geodesic': None if geodesic_measure is None else {
+            k: geodesic_measure[k] for k in ('total_distance_m', 'gap_distance_m')
+        },
     }

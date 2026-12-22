@@ -20,6 +20,8 @@ from app.core.exceptions import GPXProcessingError
 from app.models.schemas import AnalyzeResponse, DistanceRequest, DistanceResponse
 from app.services.gpx_processing import (
     analyze_gpx,
+    describe_source,
+    measure_for_analysis,
     calculate_3d_distance,
     generate_waypoints,
     validate_request_inputs,
@@ -49,8 +51,13 @@ def get_parse_slots(settings: Settings) -> threading.BoundedSemaphore:
         return _parse_slots
 
 
-def analyze_bounded(content: bytes, filename: str, settings: Settings) -> dict:
-    """analyze_gpx under the parse limit; runs in the thread pool."""
+def analyze_bounded(
+    content: bytes, filename: str, settings: Settings, *, with_report: bool = False
+) -> dict:
+    """analyze_gpx under the parse limit; runs in the thread pool.
+
+    ``with_report`` adds the source description and distances shown before generation.
+    """
     slots = get_parse_slots(settings)
     if not slots.acquire(timeout=settings.parse_wait_timeout_s):
         raise HTTPException(
@@ -59,7 +66,11 @@ def analyze_bounded(content: bytes, filename: str, settings: Settings) -> dict:
             headers={'Retry-After': str(PARSE_BUSY_RETRY_AFTER_S)},
         )
     try:
-        return analyze_gpx(content, filename, settings.max_points)
+        analysis = analyze_gpx(content, filename, settings.max_points)
+        if with_report:
+            analysis['source'] = describe_source(analysis['gpx'], analysis['parsed'])
+            analysis['distance'] = measure_for_analysis(analysis['parsed'])
+        return analysis
     finally:
         slots.release()
 GEOCODE_BUSY_RETRY_AFTER_S = 30
@@ -149,15 +160,10 @@ async def ready(settings: Settings = Depends(get_settings)) -> dict:
     }
 
 
-@router.post('/analyze', response_model=AnalyzeResponse)
-async def analyze_endpoint(
-    file: UploadFile = File(...),
-    settings: Settings = Depends(get_settings),
-) -> AnalyzeResponse:
-    content = await _read_upload(file, settings)
-    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
+async def _analysis_response(content: bytes, filename: str, settings: Settings) -> AnalyzeResponse:
+    # Parsing and distances are CPU-bound: run them in the thread pool.
     analysis = await run_in_threadpool(
-        analyze_bounded, content, file.filename or 'upload.gpx', settings
+        lambda: analyze_bounded(content, filename, settings, with_report=True)
     )
     parsed = analysis['parsed']
     return AnalyzeResponse(
@@ -165,7 +171,24 @@ async def analyze_endpoint(
         segments=parsed['segments'],
         total_points=parsed['total_points'],
         elevation_statistics=analysis['elevation_statistics'],
+        distance=analysis['distance'],
+        limits={
+            'max_generated_waypoints': settings.max_generated_waypoints,
+            'reverse_geocode_max_waypoints': settings.reverse_geocode_max_waypoints,
+            'reverse_geocode_time_budget_s': settings.reverse_geocode_time_budget_s,
+            'reverse_geocode_min_interval_s': settings.reverse_geocode_min_interval_s,
+        },
+        **analysis['source'],
     )
+
+
+@router.post('/analyze', response_model=AnalyzeResponse)
+async def analyze_endpoint(
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_settings),
+) -> AnalyzeResponse:
+    content = await _read_upload(file, settings)
+    return await _analysis_response(content, file.filename or 'upload.gpx', settings)
 
 
 @router.post(
@@ -180,17 +203,7 @@ async def elevation_endpoint(
     settings: Settings = Depends(get_settings),
 ) -> AnalyzeResponse:
     content = await _read_upload(file, settings)
-    # Parsing is CPU-bound: run it in the thread pool so the event loop stays free.
-    analysis = await run_in_threadpool(
-        analyze_bounded, content, file.filename or 'upload.gpx', settings
-    )
-    parsed = analysis['parsed']
-    return AnalyzeResponse(
-        tracks=parsed['tracks'],
-        segments=parsed['segments'],
-        total_points=parsed['total_points'],
-        elevation_statistics=analysis['elevation_statistics'],
-    )
+    return await _analysis_response(content, file.filename or 'upload.gpx', settings)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -210,6 +223,7 @@ def progress_stream(
     max_waypoints: int,
     time_budget_s: float,
     filename: str,
+    report: dict | None = None,
 ) -> AsyncIterator[bytes]:
     """Start the lookup and output phase of generate-waypoints; return its NDJSON events.
 
@@ -256,6 +270,8 @@ def progress_stream(
                 'type': 'result',
                 'filename': filename,
                 'waypoints_generated': len(waypoints),
+                'total_distance_m': (report or {}).get('total_distance_m'),
+                'distance_method_used': (report or {}).get('distance_method_used'),
                 'reverse_geocoding': 'on' if summary is not None else 'off',
                 'geocoding': None if summary is None else {
                     'resolved': summary.resolved,
@@ -309,6 +325,8 @@ async def generate_waypoints_endpoint(
             headers={'Retry-After': str(GEOCODE_BUSY_RETRY_AFTER_S)},
         )
 
+    report: dict = {}  # total distance and method, filled by generate_waypoints
+
     def prepare():
         # Blocking work (parsing, distances) runs off the event loop.
         analysis = analyze_bounded(content, filename, settings)
@@ -322,6 +340,7 @@ async def generate_waypoints_endpoint(
             distance_method=distance_method,
             segments=parsed['segment_points'],
             max_waypoints=settings.max_generated_waypoints,
+            report=report,
         )
         return gpx, waypoints
 
@@ -351,6 +370,7 @@ async def generate_waypoints_endpoint(
                 max_waypoints=settings.reverse_geocode_max_waypoints,
                 time_budget_s=settings.reverse_geocode_time_budget_s,
                 filename=real_name,
+                report=report,
             ),
             media_type=NDJSON,
             headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store'},
@@ -370,6 +390,8 @@ async def generate_waypoints_endpoint(
         'Content-Disposition': _content_disposition(file.filename, step_size),
         'X-Waypoints-Generated': str(waypoint_count),
         'X-Reverse-Geocoding': 'on' if summary is not None else 'off',
+        'X-Total-Distance-M': repr(report['total_distance_m']),
+        'X-Distance-Method': report['distance_method_used'],
     }
     if summary is not None:
         headers['X-Geocoded-Resolved'] = str(summary.resolved)

@@ -1,19 +1,14 @@
 // F2: a response for a file that is no longer selected must never be shown or exported.
+// Step verification: import checks, the estimate and review checks gate each step.
+// Source, analysis and output are real API data (scripts/gen_verify_fixtures.py).
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuidedGPXWorkflow from "./GuidedGPXWorkflow";
+import fixture from "../verify/__fixtures__/two_points.json";
 
-const NS = "http://www.topografix.com/GPX/1/1";
-const SOURCE = `<gpx version="1.1" creator="t" xmlns="${NS}"><trk><trkseg>` +
-  `<trkpt lat="12" lon="-86"><ele>1</ele></trkpt><trkpt lat="12.01" lon="-86"><ele>2</ele></trkpt>` +
-  `</trkseg></trk></gpx>`;
-const OUTPUT = `<gpx version="1.1" creator="t" xmlns="${NS}">` +
-  `<wpt lat="12" lon="-86"><name>ABC_TH</name></wpt><wpt lat="12.01" lon="-86"><name>ABC_TE</name></wpt>` +
-  `<trk><trkseg><trkpt lat="12" lon="-86"/><trkpt lat="12.01" lon="-86"/></trkseg></trk></gpx>`;
-const ANALYSIS = {
-  tracks: 1, segments: 1, total_points: 2,
-  elevation_statistics: { total_ascent: 1, total_descent: 0, max_elevation: 2, min_elevation: 1, elevation_range: 1 }
-};
+const SOURCE: string = fixture.source;
+let OUTPUT: string = fixture.output;
+let ANALYSIS: unknown = fixture.analysis;
 
 type Pending = { resolve: (response: Response) => void };
 let pending: Pending[] = [];
@@ -46,13 +41,32 @@ function outputResponse() {
     headers: {
       "Content-Type": "application/gpx+xml",
       "Content-Disposition": "attachment; filename=\"a_1.0_wpt.gpx\"; filename*=UTF-8''a_1.0_wpt.gpx",
-      "X-Waypoints-Generated": "2",
+      "X-Waypoints-Generated": fixture.headers.waypoints_generated,
+      "X-Total-Distance-M": fixture.headers.total_distance_m,
+      "X-Distance-Method": fixture.headers.distance_method,
       "X-Reverse-Geocoding": "off"
     }
   });
 }
 
-beforeEach(() => { pending = []; vi.stubGlobal("fetch", deferredFetch()); });
+beforeEach(() => { pending = []; OUTPUT = fixture.output; ANALYSIS = fixture.analysis; vi.stubGlobal("fetch", deferredFetch()); });
+
+/** The fixture was generated with prefix BAT and a 0.25 km interval. */
+function configure(interval = fixture.step_km) {
+  fireEvent.change(document.getElementById("prefix") as HTMLInputElement, { target: { value: fixture.prefix } });
+  fireEvent.change(document.getElementById("interval") as HTMLInputElement, { target: { value: interval } });
+}
+
+async function toReview() {
+  render(<GuidedGPXWorkflow />);
+  chooseFile("a.gpx");
+  fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+  await settle(0, analysisResponse());
+  configure();
+  fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
+  await settle(1, outputResponse());
+}
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("GuidedGPXWorkflow request/file consistency", () => {
@@ -80,6 +94,7 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
     chooseFile("a.gpx");
     fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
     await settle(0, analysisResponse());
+    configure();
     fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
     // The file picker lives on the Import stage, which cannot be reached while busy.
@@ -95,11 +110,12 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
     chooseFile("a.gpx");
     fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
     await settle(0, analysisResponse());
+    configure();
     fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
     await settle(1, outputResponse());
     expect(screen.getByRole("button", { name: /Proceed to export/ })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("GPX generated and structurally checked");
+    expect(screen.getByRole("status").textContent).toMatch(/GPX generated and verified: \d+ review checks passed/);
   });
 
   it("refuses a file over 20 MiB before uploading it", () => {
@@ -136,6 +152,7 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
     fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
     await settle(0, analysisResponse());
     fireEvent.click(screen.getByRole("checkbox", { name: /Reverse-geocode waypoint coordinates/ }));
+    configure();
     fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
     expect(new Headers((vi.mocked(fetch).mock.calls[1] as unknown as [string, RequestInit])[1].headers).get("Accept")).toBe("application/x-ndjson");
@@ -153,13 +170,76 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
 
     await act(async () => {
       push({ type: "progress", done: 4, total: 4 });
-      push({ type: "result", filename: "a_1.0_wpt.gpx", waypoints_generated: 2, reverse_geocoding: "on",
-        geocoding: { resolved: 4, unresolved: 0, skipped: 0 }, gpx: OUTPUT });
+      push({ type: "result", filename: "a_1.0_wpt.gpx", waypoints_generated: Number(fixture.headers.waypoints_generated),
+        total_distance_m: Number(fixture.headers.total_distance_m), distance_method_used: fixture.headers.distance_method,
+        reverse_geocoding: "on", geocoding: { resolved: 4, unresolved: 0, skipped: 0 }, gpx: OUTPUT });
       close();
       await new Promise(r => setTimeout(r, 0));
     });
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("button", { name: /Proceed to export/ })).toBeTruthy();
     expect(screen.getByText(/Reverse geocoding: 4 place name\(s\) added/)).toBeTruthy();
+  });
+});
+
+describe("GuidedGPXWorkflow step verification", () => {
+  it("shows the source track and the import checks, all passing", async () => {
+    render(<GuidedGPXWorkflow />);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    expect(screen.getByRole("status").textContent).toMatch(/GPX validated: \d+ import checks passed/);
+    expect(screen.getByText(/0 failed/)).toBeTruthy();
+    expect(screen.getByText("Elevation coverage")).toBeTruthy();
+  });
+
+  it("blocks Configure when the API's analysis disagrees with the file", async () => {
+    const tampered = structuredClone(fixture.analysis);
+    tampered.total_points += 1;
+    ANALYSIS = tampered;
+    render(<GuidedGPXWorkflow />);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    expect(screen.getAllByRole("alert")[0].textContent).toContain("import check(s) failed");
+    expect((screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("predicts the waypoint count and blocks an interval over the cap before generation", async () => {
+    render(<GuidedGPXWorkflow />);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    configure();
+    expect(screen.getByText(`${fixture.headers.waypoints_generated} of at most 5,000`)).toBeTruthy();
+    configure("0.0001");
+    expect(screen.getByText(/Over the maximum of 5,000 waypoints\. Use an interval of at least/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1); // nothing was sent to generation
+  });
+
+  it("verifies real output and lists every marker", async () => {
+    await toReview();
+    expect(screen.getAllByText(/0 failed/).length).toBe(1);
+    expect(screen.getByText("BAT_TH")).toBeTruthy();
+    expect(screen.getByText("BAT_KM00.25")).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /I have reviewed/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("blocks confirmation and export when the output was altered", async () => {
+    OUTPUT = fixture.output.replace(/<trkpt lat="12.01"/, '<trkpt lat="12.0100001"');
+    await toReview();
+    expect(screen.getAllByRole("alert")[0].textContent).toContain("review check(s) failed");
+    expect(screen.getByRole("checkbox", { name: /Confirmation is blocked/ })).toHaveProperty("disabled", true);
+    expect((screen.getByRole("button", { name: /Proceed to export/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the SHA-256 of the exact file at export", async () => {
+    await toReview();
+    fireEvent.click(screen.getByRole("checkbox", { name: /I have reviewed/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Proceed to export/ })); await new Promise(r => setTimeout(r, 10)); });
+    const bytes = new TextEncoder().encode(fixture.output);
+    const expected = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), x => x.toString(16).padStart(2, "0")).join("");
+    expect(screen.getByText(expected)).toBeTruthy();
   });
 });

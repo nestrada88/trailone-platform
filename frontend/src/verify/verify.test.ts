@@ -1,0 +1,292 @@
+/// <reference types="vite/client" />
+// Step-verification battery, browser side.
+// 1. Real API output (fixtures written by scripts/gen_verify_fixtures.py) passes every check.
+// 2. Every kind of tampering fails the check that guards it.
+// 3. Parsing, arithmetic and hashing outliers.
+import { describe, expect, it } from "vitest";
+import type { AnalyzeResponse } from "../api/client";
+import { Check, estimate, importChecks, reviewChecks } from "./checks";
+import { distance3d, horizontalDistance, interpolate } from "./geo";
+import { GpxReadError, parseGpx } from "./gpx";
+import { countDistanceMarkers, markerDecimals, markerLabel, sourceFacts } from "./measure";
+import { sha256Fallback, sha256Hex } from "./sha256";
+
+type Fixture = {
+  case: string; prefix: string; step_km: string; method: "auto" | "geodesic" | "haversine";
+  source: string; analysis: AnalyzeResponse; output: string;
+  headers: { waypoints_generated: string; total_distance_m: string; distance_method: "geodesic" | "haversine" };
+};
+
+const FIXTURES: Fixture[] = Object.values(
+  import.meta.glob<string>("./__fixtures__/*.json", { eager: true, query: "?raw", import: "default" })
+).map(text => JSON.parse(text) as Fixture);
+const fixture = (name: string) => FIXTURES.find(f => f.case === name) as Fixture;
+
+function review(f: Fixture, output = f.output, overrides: Partial<Parameters<typeof reviewChecks>[0]> = {}) {
+  const source = parseGpx(f.source);
+  const facts = sourceFacts(source);
+  const est = estimate(f.analysis, facts, Number(f.step_km), f.method, false);
+  return reviewChecks({
+    source, output: parseGpx(output), report: f.analysis, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method,
+    headerCount: Number(f.headers.waypoints_generated), serverTotalM: Number(f.headers.total_distance_m),
+    serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total, ...overrides,
+  });
+}
+
+const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(c => c.id);
+
+describe("real API output (fixtures)", () => {
+  it("covers every battery case", () => {
+    expect(FIXTURES.length).toBe(18);
+  });
+
+  for (const f of FIXTURES) {
+    it(`${f.case}: import checks pass`, () => {
+      const checks = importChecks(f.analysis, sourceFacts(parseGpx(f.source)));
+      expect(failed(checks)).toEqual([]);
+    });
+
+    it(`${f.case}: the Configure estimate equals the generated count`, () => {
+      const est = estimate(f.analysis, sourceFacts(parseGpx(f.source)), Number(f.step_km), f.method, false);
+      expect(est.total).toBe(Number(f.headers.waypoints_generated));
+      expect(est.method).toBe(f.headers.distance_method);
+      expect(est.totalM).toBe(Number(f.headers.total_distance_m));
+    });
+
+    it(`${f.case}: review checks`, () => {
+      const ids = failed(review(f).checks);
+      // Known API limitation: markers are interpolated linearly in latitude/longitude.
+      // Across 180 degrees that puts them near 0 degrees; 11 m from the pole the linear
+      // path bows off the shortest path between the two points by more than 0.5 m.
+      const known: Record<string, string[]> = { antimeridian: ["R14", "R16"], near_pole: ["R16"] };
+      expect(ids).toEqual(known[f.case] ?? []);
+    });
+  }
+
+  it("zero-length and shorter-than-step tracks mark position checks not applicable", () => {
+    expect(review(fixture("zero_length")).checks.find(c => c.id === "R14")?.status).toBe("na");
+    expect(review(fixture("no_elevation")).checks.find(c => c.id === "R13")?.status).toBe("na");
+    expect(review(fixture("two_points")).checks.find(c => c.id === "R5")?.status).toBe("na");
+  });
+});
+
+// ---------------------------------------------------------------- tampering
+
+const BASE = "source_waypoints";
+
+function mutate(transform: (doc: Document) => void, name = BASE): string {
+  const doc = new DOMParser().parseFromString(fixture(name).output, "application/xml");
+  transform(doc);
+  return new XMLSerializer().serializeToString(doc);
+}
+
+const all = (doc: Document, tag: string) => Array.from(doc.getElementsByTagNameNS("*", tag));
+const named = (doc: Document, name: string) =>
+  all(doc, "wpt").find(w => w.getElementsByTagNameNS("*", "name")[0]?.textContent === name) as Element;
+const metresNorth = (el: Element, metres: number) =>
+  el.setAttribute("lat", String(Number(el.getAttribute("lat")) + metres / 111_320));
+
+describe("tampered output fails the check that guards it", () => {
+  const cases: [string, string, (doc: Document) => void][] = [
+    ["track point moved 1e-9 degree", "R3", d => { const p = all(d, "trkpt")[5]; p.setAttribute("lat", String(Number(p.getAttribute("lat")) + 1e-9)); }],
+    ["track point elevation changed", "R3", d => { all(d, "trkpt")[3].getElementsByTagNameNS("*", "ele")[0].textContent = "999"; }],
+    ["track point removed", "R2", d => { const p = all(d, "trkpt")[4]; p.parentNode?.removeChild(p); }],
+    ["track point added", "R2", d => { const p = all(d, "trkpt")[4]; p.parentNode?.insertBefore(p.cloneNode(true), p); }],
+    ["track points swapped", "R3", d => { const [a, b] = all(d, "trkpt").slice(2, 4); a.parentNode?.insertBefore(b, a); }],
+    ["segment split (same points)", "R2", d => {
+      const seg = all(d, "trkseg")[0]; const split = seg.cloneNode(false) as Element;
+      const pts = all(d, "trkpt").slice(10); pts.forEach(p => split.appendChild(p)); seg.parentNode?.appendChild(split);
+    }],
+    ["original waypoint renamed", "R5", d => { all(d, "wpt")[0].getElementsByTagNameNS("*", "name")[0].textContent = "Other"; }],
+    ["original waypoint removed", "R5", d => { const w = all(d, "wpt")[1]; w.parentNode?.removeChild(w); }],
+    ["distance marker removed", "R8", d => { const w = named(d, "BAT_KM00.50"); w.parentNode?.removeChild(w); }],
+    ["extra marker added", "R8", d => { const w = named(d, "BAT_KM00.50"); w.parentNode?.insertBefore(w.cloneNode(true), w); }],
+    ["marker renamed", "R9", d => { named(d, "BAT_KM00.50").getElementsByTagNameNS("*", "name")[0].textContent = "BAT_KM00.55"; }],
+    ["marker description changed", "R10", d => { named(d, "BAT_KM00.25").getElementsByTagNameNS("*", "desc")[0].textContent = "1 km"; }],
+    ["marker moved 0.6 m", "R14", d => metresNorth(named(d, "BAT_KM00.50"), 0.6)],
+    ["marker elevation off by 1 m", "R15", d => {
+      const e = named(d, "BAT_KM00.75").getElementsByTagNameNS("*", "ele")[0]; e.textContent = String(Number(e.textContent) + 1);
+    }],
+    ["halfway moved 2 m", "R14", d => metresNorth(named(d, "BAT_HLF"), 2)],
+    ["trail head moved", "R11", d => metresNorth(named(d, "BAT_TH"), 0.01)],
+    ["trail end moved", "R12", d => metresNorth(named(d, "BAT_TE"), 0.01)],
+    ["highest point at another track point", "R13", d => {
+      const h = named(d, "BAT_HGH"), l = named(d, "BAT_LWT");
+      h.setAttribute("lat", l.getAttribute("lat") as string);
+    }],
+    ["track point time changed", "R3", d => {
+      const p = all(d, "trkpt")[0]; const t = d.createElementNS(p.namespaceURI, "time"); t.textContent = "2026-01-01T00:00:00Z"; p.appendChild(t);
+    }],
+    ["version downgraded", "R1", d => { d.documentElement.setAttribute("version", "1.0"); }],
+  ];
+
+  for (const [what, id, transform] of cases) {
+    it(`${what} → ${id}`, () => {
+      const ids = failed(review(fixture(BASE), mutate(transform)).checks);
+      expect(ids).toContain(id);
+    });
+  }
+
+  it("a marker moved 0.4 m stays within tolerance", () => {
+    expect(failed(review(fixture(BASE), mutate(d => metresNorth(named(d, "BAT_KM00.50"), 0.4))).checks)).toEqual([]);
+  });
+
+  it("reported count, distance and method disagreements fail", () => {
+    const f = fixture(BASE);
+    expect(failed(review(f, f.output, { headerCount: 99 }).checks)).toContain("R8");
+    expect(failed(review(f, f.output, { serverTotalM: Number(f.headers.total_distance_m) * 1.001 }).checks)).toContain("R7");
+    expect(failed(review(f, f.output, { serverMethod: "haversine" }).checks)).toContain("R6");
+    expect(failed(review(f, f.output, { serverTotalM: null }).checks)).toContain("R7");
+  });
+
+  it("place names are accepted only when geocoding was on", () => {
+    const f = fixture(BASE);
+    const withPlace = mutate(d => { named(d, "BAT_KM00.25").getElementsByTagNameNS("*", "desc")[0].textContent = "0.25 km Marker \u2014 San Juan"; });
+    expect(failed(review(f, withPlace).checks)).toContain("R10");
+    expect(failed(review(f, withPlace, { geocoding: { resolved: 1, unresolved: 0, skipped: 0 } }).checks)).toEqual([]);
+  });
+
+  it("server analysis that disagrees with the file fails the import checks", () => {
+    const f = fixture("gaps");
+    const facts = sourceFacts(parseGpx(f.source));
+    const tampered: AnalyzeResponse = JSON.parse(JSON.stringify(f.analysis));
+    tampered.total_points += 1;
+    tampered.distance.haversine.total_distance_m *= 1.0002;
+    tampered.distance.gap_count = 0;
+    tampered.start_point.latitude += 1e-12;
+    expect(failed(importChecks(tampered, facts))).toEqual(expect.arrayContaining(["I1", "I5", "I10", "I11"]));
+    const ok = JSON.parse(JSON.stringify(f.analysis)) as AnalyzeResponse;
+    ok.distance.haversine.total_distance_m *= 1.00009; // inside 0.01 %
+    expect(failed(importChecks(ok, facts))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- estimate
+
+describe("Configure estimate", () => {
+  it("predicts the cap before generation, with the API's minimum step", () => {
+    const f = fixture("exact_multiple");
+    const facts = sourceFacts(parseGpx(f.source));
+    const total = f.analysis.distance.geodesic?.total_distance_m as number;
+    const tight = estimate(f.analysis, facts, total / 4996 / 1000, "geodesic", false);
+    expect(tight.total).toBe(5001); // the boundary the API used to let through
+    expect(tight.overCap).toBe(true);
+    expect(tight.minimumStepKm).toBe(Math.ceil(total / 4995) / 1000);
+    expect(estimate(f.analysis, facts, tight.minimumStepKm as number, "geodesic", false).overCap).toBe(false);
+  });
+
+  it("plans place-name lookups against the server limits", () => {
+    const f = fixture("exact_multiple");
+    const facts = sourceFacts(parseGpx(f.source));
+    const est = estimate(f.analysis, facts, 0.01, "geodesic", true);
+    expect(est.total).toBeGreaterThan(200);
+    expect(est.geocodePlanned).toBe(200);
+    expect(est.geocodeSkipped).toBe(est.total - 200);
+    expect(est.geocodeMinSeconds).toBe(200);
+  });
+
+  it("uses the browser figure where the API skipped geodesic (over 50,000 points)", () => {
+    const f = fixture("gaps");
+    const facts = sourceFacts(parseGpx(f.source));
+    const report: AnalyzeResponse = { ...f.analysis, distance: { ...f.analysis.distance, geodesic: null } };
+    const est = estimate(report, facts, 1, "geodesic", false);
+    expect(est.totalSource).toBe("browser");
+    expect(est.totalM).toBe(facts.geodesic.totalM);
+  });
+});
+
+// ---------------------------------------------------------------- arithmetic and parsing
+
+describe("arithmetic", () => {
+  it("counts markers with the API's rule at the floating-point boundary", () => {
+    const total = 11062.720533084492, step = 2.2143155590641497;
+    // Python's total // step is exact (4995); the placement loop compares the rounded k * step.
+    expect(countDistanceMarkers(total, step)).toBe(4996);
+    expect(countDistanceMarkers(0, step)).toBe(0);
+    expect(countDistanceMarkers(10, 2.5)).toBe(4);
+    expect(countDistanceMarkers(9.999, 2.5)).toBe(3);
+  });
+
+  it("labels markers like the API", () => {
+    expect(markerDecimals(1)).toBe(0);
+    expect(markerDecimals(0.25)).toBe(2);
+    expect(markerDecimals(0.123456789)).toBe(6);
+    expect(markerLabel(3, 0, "ABC")).toEqual({ name: "ABC_KM03", desc: "3 km Marker" });
+    expect(markerLabel(120, 0, "ABC").name).toBe("ABC_KM120");
+    expect(markerLabel(0.5, 1, "ABC")).toEqual({ name: "ABC_KM00.5", desc: "0.5 km Marker" });
+    expect(markerLabel(0.30000000000000004, 1, "ABC").name).toBe("ABC_KM00.3");
+  });
+
+  it("agrees with GeographicLib reference values", () => {
+    const a = { lat: 12, lon: -86, ele: null }, b = { lat: 12.001, lon: -86, ele: null };
+    expect(horizontalDistance(a, b, "geodesic")).toBe(110.62229407237123); // Python geographiclib, same digits
+    expect(distance3d({ ...a, ele: 0 }, { ...b, ele: 10 }, "geodesic")).toBeCloseTo(Math.hypot(110.62229407237123, 10), 12);
+  });
+
+  it("interpolates across 180 degrees the short way", () => {
+    const p = interpolate({ lat: 10, lon: 179.9999, ele: 1 }, { lat: 10, lon: -179.9999, ele: 3 }, 0.5);
+    expect(Math.abs(p.lon)).toBeCloseTo(180, 9);
+    expect(p.ele).toBe(2);
+  });
+});
+
+describe("GPX reading outliers", () => {
+  it("reads signs, exponents, padding, GPX 1.0 and CDATA", () => {
+    const f = fixture("high_precision");
+    const pts = parseGpx(f.source).tracks[0][0];
+    expect(pts.map(p => p.lat)).toEqual([12.123456789012345, 12.1244567890123456789, 12.1254567890123]);
+    expect(pts[1].lon).toBe(-86.0000002);
+    expect(pts[1].ele).toBe(124.5);
+    expect(Object.is(pts[2].ele, -0)).toBe(true);
+    expect(parseGpx(fixture("gpx10").source).version).toBe("1.0");
+    expect(parseGpx(fixture("source_waypoints").source).waypoints[1].name).toBe("Camp <A&B>");
+  });
+
+  it("reads times with Z, offsets, fractions and no offset (UTC)", () => {
+    const times = parseGpx(fixture("times").source).tracks[0][0].map(p => p.time);
+    expect(times).toEqual([
+      Date.UTC(2026, 0, 1, 10, 0, 0, 250), Date.UTC(2026, 0, 1, 10, 0, 5), null,
+      Date.UTC(2026, 0, 1, 10, 0, 3), Date.UTC(2026, 0, 1, 10, 0, 10),
+    ]);
+  });
+
+  it("rejects unreadable values and non-GPX documents", () => {
+    const doc = (lat: string) => `<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="${lat}" lon="1"/></trkseg></trk></gpx>`;
+    for (const bad of ["", "abc", "1_0", "NaN", "Infinity"]) expect(() => parseGpx(doc(bad))).toThrow(GpxReadError);
+    expect(() => parseGpx("<kml/>")).toThrow(GpxReadError);
+    expect(() => parseGpx("<gpx><unclosed></gpx>")).toThrow(GpxReadError);
+  });
+
+  it("handles 50,000 points", () => {
+    const pts = Array.from({ length: 50_000 }, (_, i) => `<trkpt lat="${(12 + i * 1e-5).toFixed(6)}" lon="-86"><ele>${i % 300}</ele></trkpt>`).join("");
+    const facts = sourceFacts(parseGpx(`<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>${pts}</trkseg></trk></gpx>`));
+    expect(facts.points).toBe(50_000);
+    expect(facts.geodesic.totalM).toBeGreaterThan(55_000);
+  }, 60_000);
+});
+
+describe("SHA-256", () => {
+  // Reference: Web Crypto (Node's implementation in tests), independent of the fallback.
+  const reference = async (bytes: Uint8Array<ArrayBuffer>) =>
+    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), x => x.toString(16).padStart(2, "0")).join("");
+  const random = (length: number) => {
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i += 65536) crypto.getRandomValues(bytes.subarray(i, Math.min(i + 65536, length)));
+    return bytes;
+  };
+  it("matches the standard vectors", () => {
+    expect(sha256Fallback(new Uint8Array())).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Fallback(new TextEncoder().encode("abc"))).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+  it("matches Web Crypto on block-boundary and random inputs", async () => {
+    for (const length of [55, 56, 63, 64, 65, 119, 120, 1000, 100_003]) {
+      const bytes = random(length);
+      expect(sha256Fallback(bytes)).toBe(await reference(bytes));
+    }
+  });
+  it("hashes a Blob the same way with or without Web Crypto", async () => {
+    const bytes = new TextEncoder().encode(fixture("gaps").output);
+    expect(await sha256Hex(new Blob([bytes]))).toBe(await reference(bytes));
+    expect(sha256Fallback(bytes)).toBe(await reference(bytes));
+  });
+});
