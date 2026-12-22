@@ -172,6 +172,12 @@ async def _analysis_response(content: bytes, filename: str, settings: Settings) 
         total_points=parsed['total_points'],
         elevation_statistics=analysis['elevation_statistics'],
         distance=analysis['distance'],
+        limits={
+            'max_generated_waypoints': settings.max_generated_waypoints,
+            'reverse_geocode_max_waypoints': settings.reverse_geocode_max_waypoints,
+            'reverse_geocode_time_budget_s': settings.reverse_geocode_time_budget_s,
+            'reverse_geocode_min_interval_s': settings.reverse_geocode_min_interval_s,
+        },
         **analysis['source'],
     )
 

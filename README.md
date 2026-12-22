@@ -95,18 +95,23 @@ The frontend will be available at http://localhost:5173. The Vite dev server for
 
 ## Using the web interface
 
-1. Open the frontend in your browser.
-2. Select a GPX file from your computer.
-3. Enter a trail prefix (for example, `LCST`).
-4. Set a step size in kilometers (for example, `1` for 1 km markers).
-5. Choose a distance method:
-   - `auto` — recommended default
-   - `geodesic` — more accurate geodesic approximation
-   - `haversine` — faster approximate spherical calculation
-6. Optionally enable reverse geocoding to add place names to the waypoint descriptions (online; at least 1 second per waypoint).
-7. Click “Generate and download”.
+The interface has five stages. Every value it shows is checked against an independent reading of your file in the browser, and a failed check blocks the next stage.
 
-The application will download a new GPX file with additional waypoints based on the selected interval.
+1. **Import** – select a GPX file and click “Validate GPX”. The API analyses it; the browser reads the same file itself and runs the import checks (points, segments, elevation coverage, start/end, bounds, times, gaps, distances).
+2. **Configure** – review the source track (distance, ascent/descent, elevation coverage, segment gaps, start/end, bounds, recorded time, existing waypoints), then set:
+   - a trail prefix (3–6 uppercase letters, for example `LCST`);
+   - an interval in kilometres (for example `1`);
+   - a distance method: `auto` (geodesic up to 50,000 points, haversine above), `geodesic` or `haversine`;
+   - optionally, reverse geocoding (online; at least 1 second per waypoint).
+
+   The estimate shows the method used, the number of markers and waypoints, and the place-name lookups, before anything is generated. An interval that would exceed the waypoint maximum is blocked, with the smallest interval that fits.
+3. **Generate** – the API creates the enriched GPX; nothing is downloaded yet.
+4. **Review** – the review checks compare the output with the source: every track point (latitude, longitude, elevation, time) and every original waypoint unchanged; the count, names, descriptions and positions of every generated marker against the browser's own computation; markers on the track. All markers are listed. Confirmation is possible only when no check fails.
+5. **Export** – download the file. Its SHA-256 is shown so the saved copy can be compared with `sha256sum`.
+
+Tolerances (`frontend/src/verify/tolerance.ts`): values copied from the file must match exactly; computed marker positions and elevations within 0.5 m; distances within 0.01 %.
+
+Known limitation: markers are interpolated linearly in latitude/longitude. Between two points that cross 180° of longitude, or very close to a pole, they leave the track; the review checks report this and block the export.
 
 ## Using the REST API
 
@@ -133,6 +138,8 @@ curl -X POST \
   http://localhost:8000/v1/gpx/analyze
 ```
 
+The response includes the track summary and elevation statistics, plus: points with elevation, waypoints already in the file, start and end point, bounds, recorded times (UTC, with the number of timestamps that go backwards), distances (`haversine` always; `geodesic` up to 50,000 points) with the segment-gap count and length, and the generation limits in effect.
+
 `POST /v1/gpx/elevation` returns the same response and is deprecated; use `/v1/gpx/analyze`.
 
 ### Generate waypoint-enriched GPX
@@ -146,6 +153,8 @@ curl -X POST \
   http://localhost:8000/v1/gpx/generate-waypoints \
   --output lcst_waypoints.gpx
 ```
+
+The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track distance the markers were placed on and the method used.
 
 ### Reverse geocoding (optional)
 
@@ -296,3 +305,4 @@ The download name is the upload name with the step size appended (for example `V
 - The API has no authentication. Do not expose it to untrusted networks without adding one.
 - Builds are reproducible: the API image installs `api/requirements.lock` (exact versions with hashes) and the frontend image runs `npm ci` against `frontend/package-lock.json`. Base images pin the release line and OS (`python:3.11-slim-trixie`, `node:24-alpine3.24`, `nginx:1.30-alpine3.24`) and still receive patch updates on rebuild. After changing `api/requirements.txt`, regenerate the lock with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock` (in `api/`); after changing `frontend/package.json`, run `npm install` and commit `package-lock.json`.
 - Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.
+- Verification battery: `api/tests/battery.py` holds the outlier GPX cases (gaps, partial or no elevation, duplicates, high-precision coordinates, 180° crossing, near-pole, times, GPX 1.0, existing waypoints, zero length, tied extremes, the 50,000-point threshold, 200,000 points). `api/tests/test_v1_analysis_report.py` checks the API against independent references; `frontend/src/verify/verify.test.ts` runs the browser checks on real API output and on tampered copies. After changing generation or analysis, regenerate that output with `python scripts/gen_verify_fixtures.py` (`--check` reports stale fixtures).

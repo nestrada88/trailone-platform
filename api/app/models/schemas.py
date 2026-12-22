@@ -74,6 +74,15 @@ class AnalyzeResponse(BaseModel):
     bounds: SourceBounds
     time: SourceTimes | None = None  # None: no point has a time
     distance: DistanceSummary
+    limits: GenerationLimits
+
+
+class GenerationLimits(BaseModel):
+    """Server settings the Configure estimate needs (TRAILONE_* overrides included)."""
+    max_generated_waypoints: int
+    reverse_geocode_max_waypoints: int
+    reverse_geocode_time_budget_s: float
+    reverse_geocode_min_interval_s: float
 
 
 class DistanceResponse(BaseModel):

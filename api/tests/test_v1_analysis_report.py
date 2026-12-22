@@ -261,3 +261,19 @@ def test_cap_check_counts_markers_like_the_placement_loop():
     assert count_distance_markers(0.0, step) == 0
     assert count_distance_markers(10.0, 2.5) == 4
     assert count_distance_markers(9.999, 2.5) == 3
+
+
+def test_limits_reflect_settings(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv('TRAILONE_MAX_GENERATED_WAYPOINTS', '1234')
+    monkeypatch.setenv('TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS', '17')
+    get_settings.cache_clear()
+    try:
+        limits = analyze(battery.case_two_points())['limits']
+    finally:
+        get_settings.cache_clear()
+    assert limits['max_generated_waypoints'] == 1234
+    assert limits['reverse_geocode_max_waypoints'] == 17
+    assert limits['reverse_geocode_min_interval_s'] == 1.0
+    assert limits['reverse_geocode_time_budget_s'] == 240.0
