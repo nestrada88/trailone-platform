@@ -29,12 +29,51 @@ class ElevationStatistics(BaseModel):
     elevation_range: float
 
 
+class TrackMeasure(BaseModel):
+    total_distance_m: float  # 3D, summed within segments (as the markers are placed)
+    gap_distance_m: float  # 3D distance across segment gaps; excluded from the total
+
+
+class DistanceSummary(BaseModel):
+    auto_method: Literal['geodesic', 'haversine']  # what 'auto' resolves to for this track
+    gap_count: int
+    haversine: TrackMeasure
+    geodesic: TrackMeasure | None = None  # None above 50,000 points (computed at generation)
+
+
+class SourcePoint(BaseModel):
+    latitude: float
+    longitude: float
+    elevation: float | None = None
+
+
+class SourceBounds(BaseModel):
+    min_latitude: float
+    min_longitude: float
+    max_latitude: float
+    max_longitude: float
+
+
+class SourceTimes(BaseModel):
+    points_with_time: int
+    first: str  # ISO 8601 UTC ('Z'); a time without offset is read as UTC
+    last: str
+    backward_steps: int  # timed points earlier than the timed point before them
+
+
 class AnalyzeResponse(BaseModel):
     tracks: int
     segments: int
     total_points: int
     waypoints_generated: Optional[int] = None
     elevation_statistics: ElevationStatistics | None = None  # None: no elevation data
+    points_with_elevation: int
+    source_waypoints: int
+    start_point: SourcePoint
+    end_point: SourcePoint
+    bounds: SourceBounds
+    time: SourceTimes | None = None  # None: no point has a time
+    distance: DistanceSummary
 
 
 class DistanceResponse(BaseModel):
