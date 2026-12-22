@@ -5,6 +5,9 @@ import { ParsedGpx, parseGpx } from "../verify/gpx";
 import { SourceFacts, sourceFacts } from "../verify/measure";
 import { sha256Hex } from "../verify/sha256";
 import CheckList from "./CheckList";
+import RouteViews from "./RouteViews";
+import { resolveMethod } from "../verify/geo";
+import type { ExpectedMarker } from "../verify/measure";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
 const stages = [
@@ -63,6 +66,7 @@ export default function GuidedGPXWorkflow() {
   const [reverseGeocode, setReverseGeocode] = useState(false);
   const [output, setOutput] = useState<GeneratedOutput | null>(null);
   const [digest, setDigest] = useState<string | null>(null);
+  const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,6 +86,16 @@ export default function GuidedGPXWorkflow() {
   const importOk = source !== null && allPass(source.checks);
   const configurationValid = formatValid && plan !== null && !plan.overCap;
   const reviewOk = output !== null && allPass(output.review.checks);
+  // The views draw the generated file's own waypoints (position and elevation as written),
+  // placed along the track at the distance the review verified for each name.
+  const drawn = useMemo((): ExpectedMarker[] => {
+    if (!output) return [];
+    const byName = new Map(output.review.expected.map(e => [e.name, e]));
+    return output.review.generated.flatMap(w => {
+      const e = byName.get((w.name ?? "").trim());
+      return e ? [{ ...e, lat: w.lat, lon: w.lon, ele: w.ele }] : [];
+    });
+  }, [output]);
   const accessible: boolean[] = [true, analysis !== null && importOk, analysis !== null && importOk && configurationValid, output !== null, output !== null && reviewOk && confirmed];
 
   function clearFeedback() { setError(""); setNotice(""); }
@@ -297,13 +311,15 @@ export default function GuidedGPXWorkflow() {
           <div className="metric-grid"><div className="metric"><span>Generated waypoints</span><strong>{output.count.toLocaleString()}</strong><small>expected {output.review.expected.length.toLocaleString()}</small></div><div className="metric"><span>Original track points</span><strong>{analysis?.total_points.toLocaleString()}</strong><small>source file</small></div><div className="metric"><span>Output track points</span><strong>{output.trackPoints.toLocaleString()}</strong><small>compared point by point</small></div></div>
           {output.geocoding && <p className="field-help">Reverse geocoding: {describeGeocoding(output.geocoding)}.</p>}
           <CheckList title="REVIEW CHECKS / OUTPUT VS SOURCE" checks={output.review.checks} />
+          {source && analysis && <RouteViews source={source.parsed} method={resolveMethod(method, analysis.total_points)} markers={drawn} selected={selectedMarker} onSelect={setSelectedMarker} />}
           <h3 className="section-title">GENERATED MARKERS</h3>
           <div className="table-scroll marker-table-scroll">
             <table className="check-table marker-table">
               <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Along track</th><th scope="col">Latitude, longitude</th><th scope="col">Elevation</th><th scope="col">Description</th></tr></thead>
               <tbody>{output.review.generated.map((w, index) => {
                 const expected = output.review.expected.find(e => e.name === (w.name ?? "").trim());
-                return <tr key={`${index}-${w.name}`}><td className="marker-index">{String(index + 1).padStart(2, "0")}</td><td>{w.name}</td><td>{expected ? displayKm(expected.atM) : "—"}</td><td>{coordinate(w.lat, w.lon)}</td><td>{w.ele === null ? "—" : displayMeters(w.ele)}</td><td>{w.desc}</td></tr>;
+                const name = (w.name ?? "").trim();
+                return <tr key={`${index}-${w.name}`} className={selectedMarker === name ? "is-selected" : undefined} onMouseEnter={() => setSelectedMarker(name)} onMouseLeave={() => setSelectedMarker(null)}><td className="marker-index">{String(index + 1).padStart(2, "0")}</td><td>{w.name}</td><td>{expected ? displayKm(expected.atM) : "—"}</td><td>{coordinate(w.lat, w.lon)}</td><td>{w.ele === null ? "—" : displayMeters(w.ele)}</td><td>{w.desc}</td></tr>;
               })}</tbody>
             </table>
           </div>
