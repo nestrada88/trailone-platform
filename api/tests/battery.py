@@ -221,3 +221,21 @@ def case_gpx10_fields() -> bytes:
 
 
 CASES['gpx10_fields'] = case_gpx10_fields
+
+
+def case_rich() -> bytes:
+    """GPX 1.1 with repeated links, extensions and descriptive fields at every level (E1)."""
+    return b'''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="battery" xmlns="http://www.topografix.com/GPX/1/1" xmlns:x="urn:x" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
+<metadata><name>Rich</name><desc>Every level</desc><author><name>Ana</name><email id="ana" domain="example.com"/><link href="https://example.com/a?x=1&amp;y=2"/></author><copyright author="Ana"><year>2020</year><license>https://example.com/l</license></copyright><link href="https://example.com/m1"/><link href="https://example.com/m2?x=1&amp;y=2"/><time>2020-01-01T00:00:00Z</time><keywords>ridge, lake</keywords><extensions><x:meta>M</x:meta></extensions></metadata>
+<wpt lat="12.0005" lon="-86.0"><ele>5</ele><time>2026-01-01T09:00:00Z</time><name>Spring</name><desc>water</desc><link href="https://example.com/w1?a=1&amp;b=2"><text>W &amp; 1</text><type>text/html</type></link><link href="https://example.com/w2"/><sym>Water Source</sym><type>poi</type><extensions><x:w k="1 &amp; 2">A &lt; B</x:w></extensions></wpt>
+<rte><name>R</name><link href="https://example.com/r1"/><link href="https://example.com/r2"/><number>3</number><extensions><x:r>RR</x:r></extensions><rtept lat="12.0" lon="-86.0"><ele>1</ele><name>RP</name><link href="https://example.com/rp1"/><link href="https://example.com/rp2"/></rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>T</name><link href="https://example.com/t1"/><link href="https://example.com/t2"/><number>4</number><extensions><x:t>TT</x:t></extensions><trkseg>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele><time>2026-01-01T10:00:00Z</time><link href="https://example.com/p1"/><link href="https://example.com/p2"><text>P2</text></link><sat>7</sat><hdop>1.10</hdop><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>120</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele><time>2026-01-01T10:01:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>125</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele></trkpt>
+<extensions><x:s>SS</x:s></extensions></trkseg></trk>
+<extensions><x:root>G</x:root></extensions></gpx>'''
+
+
+CASES['rich'] = case_rich

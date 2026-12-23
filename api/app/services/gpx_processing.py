@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
+from xml.sax.saxutils import escape
 from xml.parsers import expat
 
 import gpxpy
@@ -110,16 +111,203 @@ def count_track_points(content: bytes, max_points: int) -> int:
     return count
 
 
+class SourceGPX(gpxpy.gpx.GPX):
+    """The parsed file, plus the links gpxpy cannot hold (it keeps one per element)."""
+
+    # (kind, index in document order) -> every <link>, for elements with more than one
+    source_links: dict[tuple[str, int], list[ET.Element]]
+
+
 def parse_gpx_bytes(content: bytes):
     try:
-        gpx = gpxpy.parse(content.decode('utf-8'))
+        parser = gpxpy.parser.GPXParser(content.decode('utf-8'))
+        parser.gpx = SourceGPX()
+        gpx = parser.parse(_missing_version(content))
     except UnicodeDecodeError as exc:
         raise GPXProcessingError('GPX payload must be valid UTF-8 text.') from exc
     except Exception as exc:
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
     if gpx.version == '1.0':
         carry_gpx10_fields(gpx, content)
+    gpx.source_links = {} if gpx.version == '1.0' else read_repeated_links(gpx, content)
     return gpx
+
+
+GPX11_NS = 'http://www.topografix.com/GPX/1/1'
+# Elements that may hold <link>, and the elements each may be a child of.
+_LINK_PARENTS = {
+    'metadata': ('gpx',), 'wpt': ('gpx',), 'rte': ('gpx',), 'trk': ('gpx',),
+    'rtept': ('rte',), 'trkpt': ('trkseg',),
+}
+# What the GPX 1.1 schema puts before <link>.
+_BEFORE_LINK = {
+    'metadata': ('name', 'desc', 'author', 'copyright'),
+    'rte': ('name', 'cmt', 'desc', 'src'),
+    'trk': ('name', 'cmt', 'desc', 'src'),
+}
+_POINT_BEFORE_LINK = ('ele', 'time', 'magvar', 'geoidheight', 'name', 'cmt', 'desc', 'src')
+
+
+def _missing_version(content: bytes) -> str | None:
+    """'1.1' for a file in the GPX 1.1 namespace without a version attribute, else None.
+
+    gpxpy reads such a file as GPX 1.0 and drops its links and extensions.
+    """
+    root = next(ET.iterparse(io.BytesIO(content), events=('start',)))[1]
+    return '1.1' if root.get('version') is None and _local(root.tag)[0] == GPX11_NS else None
+
+
+def _gpx_objects(gpx) -> dict[str, list]:
+    """gpxpy objects by element name, in document order (the order to_xml writes them)."""
+    segments = [segment for track in gpx.tracks for segment in track.segments]
+    return {
+        'metadata': [gpx],
+        'wpt': list(gpx.waypoints),
+        'rte': list(gpx.routes),
+        'rtept': [point for route in gpx.routes for point in route.points],
+        'trk': list(gpx.tracks),
+        'trkseg': segments,
+        'trkpt': [point for segment in segments for point in segment.points],
+    }
+
+
+def read_repeated_links(gpx, content: bytes) -> dict[tuple[str, int], list[ET.Element]]:
+    """Every <link> of the elements that have more than one, as GPX 1.1 elements.
+
+    GPX 1.1 allows any number of links; gpxpy keeps the first and drops the rest.
+    The file is streamed once; point elements are cleared as they are read.
+    """
+    if b'link' not in content:
+        return {}
+    found: dict[tuple[str, int], list[ET.Element]] = {}
+    counts = dict.fromkeys(_LINK_PARENTS, 0)
+    stack: list[str] = []
+    root_ns = None
+    for event, item in ET.iterparse(io.BytesIO(content), events=('start', 'end')):
+        ns, name = _local(item.tag)
+        if event == 'start':
+            if root_ns is None:
+                root_ns = ns
+            stack.append(name if ns == root_ns else '')
+            continue
+        kind = stack.pop()
+        if kind not in _LINK_PARENTS or not stack or stack[-1] not in _LINK_PARENTS[kind]:
+            continue
+        if kind == 'metadata' and counts[kind]:
+            continue  # only one is allowed; gpxpy reads the first
+        links = [child for child in item if _local(child.tag) == (root_ns, 'link')]
+        if len(links) > 1:
+            found[kind, counts[kind]] = [_gpx11_link(link) for link in links]
+        counts[kind] += 1
+        if kind in ('wpt', 'rtept', 'trkpt'):
+            item.clear()
+    if found:
+        objects = _gpx_objects(gpx)
+        for kind, count in counts.items():
+            if kind != 'metadata' and count != len(objects[kind]):
+                raise GPXProcessingError(
+                    f'GPX <{kind}> elements could not be matched to keep their links '
+                    f'({count} in the file, {len(objects[kind])} parsed).'
+                )
+    return found
+
+
+def _gpx11_link(source: ET.Element) -> ET.Element:
+    values = {_local(child.tag)[1]: child.text for child in source}
+    return _make_link(source.get('href'), values.get('text'), values.get('type'))
+
+
+def _make_link(href, text, link_type) -> ET.Element:
+    link = ET.Element(f'{{{GPX11_NS}}}link', {'href': href or ''})
+    for tag, value in (('text', text), ('type', link_type)):
+        if value and value.strip():
+            ET.SubElement(link, f'{{{GPX11_NS}}}{tag}').text = value.strip()
+    link.tail = '\n'
+    return link
+
+
+def serialize_source(gpx) -> ET.Element:
+    """The source as a GPX 1.1 tree, with every link and extension.
+
+    gpxpy writes links, extensions and attributes without escaping, so one '&' in a
+    link address, an extension or the copyright holder made the whole export fail, and
+    it holds one link per element. Links and extensions are therefore left out of its
+    output and added to the tree directly; the text attributes are escaped first.
+    """
+    objects = _gpx_objects(gpx)
+    source_links = getattr(gpx, 'source_links', {})
+    saved: list[tuple] = []  # (object, attribute, value) to put back afterwards
+    links: dict[tuple[str, int], list[ET.Element]] = {}
+    extensions: dict[tuple[str, int], list[ET.Element]] = {}
+
+    def take(target, *names) -> list:
+        values = [getattr(target, name) for name in names]
+        saved.extend((target, name, value) for name, value in zip(names, values, strict=True))
+        for name, value in zip(names, values, strict=True):
+            setattr(target, name, [] if isinstance(value, list) else None)
+        return values
+
+    try:
+        author_link = take(gpx, 'author_link', 'author_link_text', 'author_link_type')
+        for name in ('creator', 'copyright_author', 'author_email'):
+            value = take(gpx, name)[0]
+            setattr(gpx, name, escape(value, {'"': '&quot;'}) if value else value)
+        root_extensions, extensions['metadata', 0] = take(gpx, 'extensions', 'metadata_extensions')
+        for kind, targets in objects.items():
+            for index, target in enumerate(targets):
+                if kind != 'metadata' and target.extensions:
+                    extensions[kind, index] = take(target, 'extensions')[0]
+                if kind != 'trkseg' and any((target.link, target.link_text, target.link_type)):
+                    links[kind, index] = [_make_link(*take(target, 'link', 'link_text', 'link_type'))]
+        links.update(source_links)
+        root = ET.fromstring(gpx.to_xml(version='1.1').encode('utf-8'))
+    finally:
+        for target, name, value in saved:
+            setattr(target, name, value)
+
+    def q(tag: str) -> str:
+        return f'{{{GPX11_NS}}}{tag}'
+
+    def add_extensions(element: ET.Element, children: list, before: str | None = None) -> None:
+        if not children:
+            return
+        block = ET.Element(q('extensions'))
+        block.extend(copy.deepcopy(child) for child in children)
+        block.tail = '\n'
+        following = None if before is None else element.find(q(before))
+        element.insert(len(element) if following is None else list(element).index(following), block)
+
+    metadata = root.find(q('metadata'))
+    if metadata is None and (links.get(('metadata', 0)) or extensions['metadata', 0] or any(author_link)):
+        metadata = ET.Element(q('metadata'))
+        root.insert(0, metadata)
+    if any(author_link):
+        author = metadata.find(q('author'))
+        if author is None:
+            author = ET.Element(q('author'))
+            metadata.insert(sum(1 for c in metadata if _local(c.tag)[1] in ('name', 'desc')), author)
+        author.append(_make_link(*author_link))
+
+    elements = {
+        'metadata': [] if metadata is None else [metadata],
+        'wpt': root.findall(q('wpt')),
+        'rte': root.findall(q('rte')),
+        'rtept': root.findall(f'{q("rte")}/{q("rtept")}'),
+        'trk': root.findall(q('trk')),
+        'trkseg': root.findall(f'{q("trk")}/{q("trkseg")}'),
+        'trkpt': root.findall(f'{q("trk")}/{q("trkseg")}/{q("trkpt")}'),
+    }
+    for (kind, index), found in links.items():
+        element = elements[kind][index]
+        before = _BEFORE_LINK.get(kind, _POINT_BEFORE_LINK)
+        position = sum(1 for child in element if _local(child.tag)[1] in before)
+        element[position:position] = [copy.deepcopy(link) for link in found]
+    first_child = {'rte': 'rtept', 'trk': 'trkseg'}  # extensions come before these
+    for (kind, index), found in extensions.items():
+        if found:
+            add_extensions(elements[kind][index], found, first_child.get(kind))
+    add_extensions(root, root_extensions)
+    return root
 
 
 GPX10_NS = 'http://www.topografix.com/GPX/1/0'
@@ -462,6 +650,19 @@ def resolve_distance_method(distance_method: str, dataset_size: int) -> str:
     return distance_method
 
 
+def running_total(distances) -> float:
+    """Left-to-right sum, the arithmetic that places the markers.
+
+    Not sum(): from Python 3.12 it compensates rounding of floats, so the same track
+    would give a total that differs in the last digits between Python versions, and
+    from the running distance the markers are placed with.
+    """
+    total = 0.0
+    for distance in distances:
+        total += distance
+    return total
+
+
 def segment_pairs(segments) -> list:
     """Consecutive point pairs inside each segment, in order; no pair spans a gap."""
     return [
@@ -479,7 +680,7 @@ def measure_track(segments, distance_method: str, dataset_size: int) -> dict:
     the next one: excluded from the track distance, reported so it can be checked.
     """
     method = resolve_distance_method(distance_method, dataset_size)
-    total = sum(
+    total = running_total(
         calculate_3d_distance(p1, p2, method, dataset_size=dataset_size)[0]
         for p1, p2 in segment_pairs(segments)
     )
@@ -491,7 +692,7 @@ def measure_track(segments, distance_method: str, dataset_size: int) -> dict:
         'method': method,
         'total_distance_m': total,
         'gap_count': len(gaps),
-        'gap_distance_m': sum(gaps),
+        'gap_distance_m': running_total(gaps),
     }
 
 
@@ -608,7 +809,7 @@ def generate_waypoints(
         segment_distances.append(distance)
 
     cumulative_distance = 0.0
-    total_distance = sum(segment_distances)
+    total_distance = running_total(segment_distances)
     if report is not None:
         report['total_distance_m'] = total_distance
         report['distance_method_used'] = resolve_distance_method(distance_method, dataset_size)
@@ -835,8 +1036,7 @@ def save_gpx_file(
         # The output is always GPX 1.1 (it adds <metadata>, a 1.1-only element), so the
         # source is serialized as 1.1 too; generated <wpt> elements are built in that
         # namespace and would otherwise be dropped for GPX 1.0 input.
-        original_xml = original_gpx.to_xml(version='1.1')
-        original_root = ET.fromstring(original_xml.encode('utf-8'))
+        original_root = serialize_source(original_gpx)
     except Exception as exc:
         raise GPXProcessingError(f'Unable to serialize/parse original GPX object: {exc}') from exc
 

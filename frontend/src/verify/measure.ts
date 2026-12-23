@@ -1,6 +1,7 @@
 // Browser re-computation of what the API reports and generates, from the file alone.
 import { GeoPoint, Method, MethodChoice, distance3d, interpolate, resolveMethod } from "./geo";
 import { ParsedGpx, TrackPoint, segmentsOf } from "./gpx";
+import { MARKER_COUNT_FLOOR_M, MARKER_COUNT_RELATIVE } from "./tolerance";
 
 export interface TrackMeasure {
   method: Method;
@@ -107,6 +108,15 @@ export function countDistanceMarkers(totalM: number, stepM: number): number {
   return k;
 }
 
+/**
+ * Marker counts the browser's own total allows: equal, except when the last marker falls
+ * within rounding of the end of the track, where the API may or may not have placed it.
+ */
+export function distanceMarkerRange(totalM: number, stepM: number): { min: number; max: number } {
+  const slack = totalM > 0 ? Math.max(totalM * MARKER_COUNT_RELATIVE, MARKER_COUNT_FLOOR_M) : 0;
+  return { min: countDistanceMarkers(totalM - slack, stepM), max: countDistanceMarkers(totalM + slack, stepM) };
+}
+
 /** Decimals needed to write every multiple of the step exactly (API: marker_decimals). */
 export function markerDecimals(stepKm: number): number {
   for (let decimals = 0; decimals < 7; decimals++) {
@@ -161,18 +171,19 @@ export interface ExpectationInput {
   prefix: string;
   stepKm: number;
   method: MethodChoice;
-  /** the total the API used; decides the marker count with the API's own rule */
-  serverTotalM: number;
+  /** distance markers in the output; used only to choose within distanceMarkerRange */
+  generatedMarkers?: number;
 }
 
 /** The waypoints the API should generate, in its order, from the browser's own arithmetic. */
-export function expectedMarkers({ source, prefix, stepKm, method, serverTotalM }: ExpectationInput): ExpectedMarker[] {
+export function expectedMarkers({ source, prefix, stepKm, method, generatedMarkers }: ExpectationInput): ExpectedMarker[] {
   const segments = segmentsOf(source);
   const points = segments.flat();
   const measure = measureTrack(segments, resolveMethod(method, points.length));
   const stepM = stepKm * 1000;
   const decimals = markerDecimals(stepKm);
-  const markerCount = countDistanceMarkers(serverTotalM, stepM);
+  const range = distanceMarkerRange(measure.totalM, stepM);
+  const markerCount = Math.min(range.max, Math.max(range.min, generatedMarkers ?? range.max));
   const halfM = measure.totalM / 2;
   const start = points[0], end = points[points.length - 1];
   const result: ExpectedMarker[] = [{ kind: "TH", name: `${prefix}_TH`, desc: "Trail Head", lat: start.lat, lon: start.lon, ele: start.ele, atM: 0 }];

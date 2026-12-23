@@ -20,7 +20,7 @@ afterEach(cleanup);
 function draw(f: Fixture, selected: string | null = null, onSelect = vi.fn()) {
   const source = parseGpx(f.source);
   const method = resolveMethod(f.method, segmentsOf(source).flat().length);
-  const markers: ExpectedMarker[] = expectedMarkers({ source, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method, serverTotalM: Number(f.headers.total_distance_m) });
+  const markers: ExpectedMarker[] = expectedMarkers({ source, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method });
   const view = render(<RouteViews source={source} method={method} markers={markers} selected={selected} onSelect={onSelect} />);
   return { ...view, source, markers, onSelect };
 }

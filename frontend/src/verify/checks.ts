@@ -4,7 +4,8 @@ import type { AnalyzeResponse, GeocodingSummary } from "../api/client";
 import { GeoPoint, Method, MethodChoice, horizontalDistance, resolveMethod } from "./geo";
 import { ParsedGpx, TrackPoint, Waypoint, parseTime, segmentsOf } from "./gpx";
 import { carriedInOutput, expectedFromGpx10, firstDifference } from "./gpx10";
-import { ExpectedMarker, SourceFacts, countDistanceMarkers, expectedMarkers, measureTrack } from "./measure";
+import { compareContent } from "./content";
+import { ExpectedMarker, SourceFacts, distanceMarkerRange, expectedMarkers, measureTrack } from "./measure";
 import { fmtCoord, fmtDistance, fmtElevation, fmtOffset, fmtTime } from "../format";
 import { ELEVATION_STAT_M, MARKER_ELEVATION_M, MARKER_POSITION_M, ON_TRACK_EXCESS_M, withinTotal } from "./tolerance";
 
@@ -150,7 +151,8 @@ export function estimate(report: AnalyzeResponse, facts: SourceFacts, stepKm: nu
   const method = resolveMethod(choice, facts.points);
   const server = report.distance[method];
   const totalM = server ? server.total_distance_m : facts[method].totalM;
-  const markers = countDistanceMarkers(totalM, stepKm * 1000);
+  // From the browser's own distance; the larger count when a marker falls on the very end.
+  const markers = distanceMarkerRange(facts[method].totalM, stepKm * 1000).max;
   const fixed = 2 + (totalM > 0 ? 1 : 0) + (facts.pointsWithElevation > 0 ? 2 : 0);
   const total = markers + fixed;
   const cap = report.limits.max_generated_waypoints;
@@ -209,26 +211,28 @@ const sameWaypoint = (a: Waypoint, b: Waypoint) => sameExported(a, b) && trim(a.
 export function reviewChecks(input: ReviewInput): ReviewResult {
   const { source, output, report, prefix, stepKm, method } = input;
   const checks: Check[] = [];
-  const resolved = resolveMethod(method, report.total_points);
+  const srcPoints = source.tracks.flat(2), outPoints = output.tracks.flat(2);
+  const resolved = resolveMethod(method, srcPoints.length);
+  const content = compareContent(input.sourceText, input.outputText, source.waypoints.length);
 
   checks.push(check("R1", "Output is GPX 1.1", output.version === "1.1", "1.1", output.version ?? "missing"));
 
   // Geometry: the route must come back unchanged, value for value.
   const shape = (g: ParsedGpx) => g.tracks.map(t => t.map(s => s.length).join("+")).join(" | ");
   checks.push(check("R2", "Track structure (points per segment, per track)", shape(source) === shape(output), shape(source), shape(output)));
-  const srcPoints = source.tracks.flat(2), outPoints = output.tracks.flat(2);
   const pointIndex = firstMismatch(srcPoints, outPoints, sameTrackPoint);
   checks.push(check("R3", "Every track point identical (latitude, longitude, elevation, time)", pointIndex === -1,
     `${srcPoints.length} points unchanged`,
     pointIndex === -1 ? `${outPoints.length} points unchanged` :
       `point ${pointIndex + 1}: ${outPoints[pointIndex] ? exactCoord(outPoints[pointIndex]) : "missing"} (source ${srcPoints[pointIndex] ? exactCoord(srcPoints[pointIndex]) : "none"})`));
-  checks.push(check("R4", "Routes kept", output.routes === source.routes, `${source.routes}`, `${output.routes}`));
+  checks.push(check("R4", "Routes kept unchanged (points and details)", output.routes === source.routes && content.routes === null,
+    `${source.routes} unchanged`, content.routes ?? `${output.routes} unchanged`));
 
   const kept = output.waypoints.slice(0, source.waypoints.length);
   const wptIndex = firstMismatch(source.waypoints, kept, sameWaypoint);
   checks.push(source.waypoints.length === 0 ? na("R5", "Original waypoints kept", "No waypoints in the source file") :
-    check("R5", "Original waypoints kept unchanged, in order", wptIndex === -1, `${source.waypoints.length} unchanged`,
-      wptIndex === -1 ? `${kept.length} unchanged` : `waypoint ${wptIndex + 1} differs or is missing`));
+    check("R5", "Original waypoints kept unchanged, in order", wptIndex === -1 && content.waypoints === null, `${source.waypoints.length} unchanged`,
+      content.waypoints ?? (wptIndex === -1 ? `${kept.length} unchanged` : `waypoint ${wptIndex + 1} differs or is missing`)));
 
   const generated = output.waypoints.slice(source.waypoints.length);
   const serverTotalM = input.serverTotalM;
@@ -243,9 +247,14 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
     serverTotalM === null ? "not reported" : fmtDistance(serverTotalM),
     [`${own.totalM} m${analysed ? `; analysis ${analysed.total_distance_m} m` : ""}`, serverTotalM === null ? "not reported" : `${serverTotalM} m`]));
 
-  const expected = serverTotalM === null ? [] : expectedMarkers({ source, prefix, stepKm, method, serverTotalM });
+  const generatedMarkers = generated.filter(w => (w.name ?? "").trim().startsWith(`${prefix}_KM`)).length;
+  const expected = expectedMarkers({ source, prefix, stepKm, method, generatedMarkers });
+  // The estimate counts a marker that falls on the very end; the API may not have placed it.
+  const range = distanceMarkerRange(own.totalM, stepKm * 1000);
+  const unplaced = range.max - expected.filter(m => m.kind === "KM").length;
+  const estimateOk = input.estimateTotal === expected.length + unplaced;
   checks.push(check("R8", "Generated waypoint count (output / API / estimate / expected)",
-    generated.length === input.headerCount && generated.length === input.estimateTotal && generated.length === expected.length,
+    generated.length === input.headerCount && generated.length === expected.length && estimateOk,
     `${expected.length}`, `${generated.length} / ${input.headerCount ?? "—"} / ${input.estimateTotal}`));
 
   const names = generated.map(w => trim(w.name) ?? "");
@@ -276,7 +285,7 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   };
   checks.push(exact("Trail head = first track point", "R11", fixed("TH")));
   checks.push(exact("Trail end = last track point", "R12", fixed("TE")));
-  if (report.points_with_elevation === 0) {
+  if (srcPoints.every(p => p.ele === null)) {
     const absent = !byName.has(`${prefix}_HGH`) && !byName.has(`${prefix}_LWT`);
     checks.push(absent ? na("R13", "Highest / lowest point", "No elevation in the file: markers correctly omitted") :
       check("R13", "Highest / lowest point", false, "omitted", "present"));
@@ -329,5 +338,13 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
       `${count(carried.fields)} values, ${count(carried.privates)} elements`,
       difference ?? `${count(found.fields)} values, ${count(found.privates)} elements`));
   }
+
+  const dropped = content.undefinedElements.length ? `; not part of GPX, not exported: ${content.undefinedElements.join(", ")}` : "";
+  const trackLabel = "Track names, links, point details and extensions kept";
+  checks.push(content.trackValues === 0 && content.track === null && !dropped ? na("R18", trackLabel, "None in the file") :
+    check("R18", trackLabel, content.track === null, `${content.trackValues} values`, `${content.track ?? `${content.trackValues} values`}${dropped}`));
+  const metadataLabel = "File metadata and extensions kept";
+  checks.push(content.metadataValues === 0 && content.metadata === null ? na("R19", metadataLabel, "None in the file") :
+    check("R19", metadataLabel, content.metadata === null, `${content.metadataValues} values`, content.metadata ?? `${content.metadataValues} values`));
   return { checks, expected, generated };
 }
