@@ -10,6 +10,13 @@ export const ON_TRACK_EXCESS_M = 0.5;
 export const TOTAL_RELATIVE = 1e-4;
 /** ... with this absolute floor, metres, for totals at or near zero. */
 export const TOTAL_ABSOLUTE_FLOOR_M = 1e-6;
+/**
+ * A marker closer than this to the end of the track may or may not exist: the two sides'
+ * totals differ by rounding, so either count is right. Relative (1e-9) ...
+ */
+export const MARKER_COUNT_RELATIVE = 1e-9;
+/** ... with this absolute floor, metres. */
+export const MARKER_COUNT_FLOOR_M = 1e-6;
 /** Elevation statistics are rounded to 0.01 m by the API. */
 export const ELEVATION_STAT_M = 0.005 + 1e-9;
 

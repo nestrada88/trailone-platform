@@ -8,7 +8,7 @@ import type { AnalyzeResponse } from "../api/client";
 import { Check, estimate, importChecks, reviewChecks } from "./checks";
 import { distance3d, horizontalDistance, interpolate } from "./geo";
 import { GpxReadError, parseGpx } from "./gpx";
-import { countDistanceMarkers, markerDecimals, markerLabel, sourceFacts } from "./measure";
+import { ExpectedMarker, countDistanceMarkers, distanceMarkerRange, expectedMarkers, markerDecimals, markerLabel, sourceFacts } from "./measure";
 import { sha256Fallback, sha256Hex } from "./sha256";
 
 type Fixture = {
@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(19);
+    expect(FIXTURES.length).toBe(20);
   });
 
   for (const f of FIXTURES) {
@@ -147,6 +147,82 @@ describe("tampered output fails the check that guards it", () => {
       expect(failed(review(f, mutate(transform, "gpx10_fields")).checks)).toEqual(["R17"]);
     });
   }
+
+  // Everything the export must keep besides geometry (E1): each loss fails its check, and only that one.
+  const TPX2 = "http://www.garmin.com/xmlschemas/TrackPointExtension/v2";
+  const drop = (el: Element | undefined) => { if (!el) throw new Error("nothing to drop"); el.parentNode?.removeChild(el); };
+  const inside = (d: Document, parent: string, tag: string) => all(d, tag).filter(e => (e.parentNode as Element).localName === parent);
+  const rich: [string, string, (doc: Document) => void][] = [
+    ["heart rate changed", "R18", d => { d.getElementsByTagNameNS(TPX2, "hr")[1].textContent = "126"; }],
+    ["track point extension dropped", "R18", d => drop(inside(d, "trkpt", "extensions")[1])],
+    ["second track point link dropped", "R18", d => drop(inside(d, "trkpt", "link")[1])],
+    ["track point accuracy changed", "R18", d => { inside(d, "trkpt", "hdop")[0].textContent = "9"; }],
+    ["track name changed", "R18", d => { inside(d, "trk", "name")[0].textContent = "Other"; }],
+    ["second track link dropped", "R18", d => drop(inside(d, "trk", "link")[1])],
+    ["segment extension dropped", "R18", d => drop(inside(d, "trkseg", "extensions")[0])],
+    ["extension added to a track point", "R18", d => {
+      const e = d.createElementNS("http://www.topografix.com/GPX/1/1", "extensions"); e.appendChild(d.createElementNS("urn:x", "n"));
+      all(d, "trkpt")[2].appendChild(e);
+    }],
+    ["route point moved", "R4", d => metresNorth(all(d, "rtept")[1], 5)],
+    ["route point removed", "R4", d => drop(all(d, "rtept")[1])],
+    ["route name changed", "R4", d => { inside(d, "rte", "name")[0].textContent = "Other"; }],
+    ["route extension dropped", "R4", d => drop(inside(d, "rte", "extensions")[0])],
+    ["second route point link dropped", "R4", d => drop(inside(d, "rtept", "link")[1])],
+    ["waypoint time changed", "R5", d => { inside(d, "wpt", "time")[0].textContent = "2026-01-01T09:00:01Z"; }],
+    ["waypoint symbol changed", "R5", d => { inside(d, "wpt", "sym")[0].textContent = "Flag"; }],
+    ["second waypoint link dropped", "R5", d => drop(inside(d, "wpt", "link")[1])],
+    ["waypoint extension attribute changed", "R5", d => { d.getElementsByTagNameNS("urn:x", "w")[0].setAttribute("k", "1"); }],
+    ["file name changed", "R19", d => { inside(d, "metadata", "name")[0].textContent = "Other"; }],
+    ["author email changed", "R19", d => { all(d, "email")[0].setAttribute("id", "eva"); }],
+    ["author link dropped", "R19", d => drop(inside(d, "author", "link")[0])],
+    ["copyright year changed", "R19", d => { all(d, "year")[0].textContent = "2021"; }],
+    ["second file link dropped", "R19", d => drop(inside(d, "metadata", "link")[1])],
+    ["file keyword dropped", "R19", d => { all(d, "keywords")[0].textContent = "ridge"; }],
+    ["metadata extension dropped", "R19", d => drop(inside(d, "metadata", "extensions")[0])],
+    ["file extension dropped", "R19", d => drop(inside(d, "gpx", "extensions")[0])],
+  ];
+  for (const [what, id, transform] of rich) {
+    it(`rich GPX 1.1: ${what} → ${id}`, () => {
+      expect(failed(review(fixture("rich"), mutate(transform, "rich")).checks)).toEqual([id]);
+    });
+  }
+
+  it("the count of distance markers comes from the browser's own distance", () => {
+    // The API reports a total 0.009 % too long, inside the total's tolerance, and places one
+    // marker past the true end: every API figure agrees with every other.
+    const f = fixture("exact_multiple");
+    const source = parseGpx(f.source), facts = sourceFacts(source), real = facts.geodesic.totalM;
+    const stepKm = (real * 1.00005) / 4 / 1000, reported = real * 1.00009;
+    const honest = expectedMarkers({ source, prefix: "BAT", stepKm, method: "geodesic" });
+    expect(honest.filter(m => m.kind === "KM")).toHaveLength(3);
+    const end = honest.find(m => m.kind === "TE") as ExpectedMarker;
+    const false4 = { ...end, ...markerLabel(4 * stepKm, markerDecimals(stepKm), "BAT") };
+    const markers = honest.flatMap(m => (m.kind === "TE" ? [false4, m] : [m]));
+    const wpts = markers.map(m => `<wpt lat="${m.lat}" lon="${m.lon}"><ele>${m.ele}</ele><name>${m.name}</name><desc>${m.desc}</desc></wpt>`).join("");
+    const output = `<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">${wpts}${f.source.slice(f.source.indexOf("<trk>"))}`;
+    const report: AnalyzeResponse = JSON.parse(JSON.stringify(f.analysis));
+    report.distance.geodesic = { total_distance_m: reported, gap_distance_m: 0 };
+    const result = failed(review(f, output, { report, stepKm, headerCount: markers.length, serverTotalM: reported, estimateTotal: markers.length }).checks);
+    expect(result).toEqual(expect.arrayContaining(["R8", "R9"]));
+  });
+
+  it("a marker on the very end may be placed or not, within rounding", () => {
+    const f = fixture("exact_multiple");
+    const total = sourceFacts(parseGpx(f.source)).geodesic.totalM;
+    expect(distanceMarkerRange(total, total / 4)).toEqual({ min: 3, max: 4 });
+    expect(distanceMarkerRange(total, total / 4 + 0.001)).toEqual({ min: 3, max: 3 });
+    expect(distanceMarkerRange(total, total / 4 - 0.001)).toEqual({ min: 4, max: 4 });
+    expect(distanceMarkerRange(0, 1)).toEqual({ min: 0, max: 0 });
+  });
+
+  it("says which source elements GPX does not define and were not exported", () => {
+    const f = fixture("two_points");
+    const source = f.source.replace("</trkpt>", "<speed>1.5</speed></trkpt>");
+    const r18 = review({ ...f, source }).checks.find(c => c.id === "R18");
+    expect(r18?.status).toBe("pass");
+    expect(r18?.actual).toContain("speed (1)");
+  });
 
   it("a marker moved 0.4 m stays within tolerance", () => {
     expect(failed(review(fixture(BASE), mutate(d => metresNorth(named(d, "BAT_KM00.50"), 0.4))).checks)).toEqual([]);

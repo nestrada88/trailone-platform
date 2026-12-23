@@ -21,7 +21,7 @@ function setup(f: Fixture) {
   const segments = segmentsOf(source);
   const method = resolveMethod(f.method, segments.flat().length);
   const measure = measureTrack(segments, method);
-  const markers = expectedMarkers({ source, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method, serverTotalM: Number(f.headers.total_distance_m) });
+  const markers = expectedMarkers({ source, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method });
   return { source, segments, method, measure, markers };
 }
 
