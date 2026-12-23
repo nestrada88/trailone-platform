@@ -206,6 +206,7 @@ class NominatimReverseGeocoder:
     def reverse(self, latitude: float, longitude: float) -> Optional[str]:
         """Return the place name for the coordinates, or ``None`` if unresolved.
 
+        Log messages never contain the coordinates: they show where the user has been.
         Never raises for network or response problems; raises ``ValueError``
         only for coordinates outside the WGS84 range.
         """
@@ -221,19 +222,19 @@ class NominatimReverseGeocoder:
             try:
                 place = self._request_once(url)
             except GeocodingResponseError as exc:
-                _LOGGER.warning('Reverse geocoding (%s) unusable response: %s', key, exc)
+                _LOGGER.warning('Reverse geocoding: unusable response: %s', exc)
                 return None
             except (_RetryableHTTPStatus, urllib.error.URLError, OSError) as exc:
                 if attempt >= self.max_attempts:
                     _LOGGER.warning(
-                        'Reverse geocoding (%s) failed after %d attempts: %s',
-                        key, self.max_attempts, exc,
+                        'Reverse geocoding failed after %d attempts: %s',
+                        self.max_attempts, exc,
                     )
                     return None
                 delay = self.backoff_factor ** (attempt - 1)
                 _LOGGER.warning(
-                    'Reverse geocoding (%s) attempt %d/%d failed: %s; retrying in %.1f s.',
-                    key, attempt, self.max_attempts, exc, delay,
+                    'Reverse geocoding attempt %d/%d failed: %s; retrying in %.1f s.',
+                    attempt, self.max_attempts, exc, delay,
                 )
                 self._sleep(delay)
                 continue
