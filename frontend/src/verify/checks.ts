@@ -5,6 +5,7 @@ import { GeoPoint, Method, MethodChoice, horizontalDistance, resolveMethod } fro
 import { ParsedGpx, TrackPoint, Waypoint, parseTime, segmentsOf } from "./gpx";
 import { carriedInOutput, expectedFromGpx10, firstDifference } from "./gpx10";
 import { ExpectedMarker, SourceFacts, countDistanceMarkers, expectedMarkers, measureTrack } from "./measure";
+import { fmtCoord, fmtDistance, fmtElevation, fmtOffset, fmtTime } from "../format";
 import { ELEVATION_STAT_M, MARKER_ELEVATION_M, MARKER_POSITION_M, ON_TRACK_EXCESS_M, withinTotal } from "./tolerance";
 
 export type CheckStatus = "pass" | "fail" | "na";
@@ -27,11 +28,21 @@ export function summarize(checks: Check[]) {
 
 export const allPass = (checks: Check[]) => checks.length > 0 && checks.every(c => c.status !== "fail");
 
-const m = (value: number) => `${value.toFixed(3)} m`;
-const coord = (p: { lat: number; lon: number; ele: number | null }) =>
-  `${p.lat}, ${p.lon}${p.ele === null ? "" : `, ${p.ele} m`}`;
+type Pt = { lat: number; lon: number; ele: number | null };
+/** Display format (shared with the rest of the interface). */
+const coord = (p: Pt) => `${fmtCoord(p.lat, p.lon)}${p.ele === null ? "" : `, ${fmtElevation(p.ele)}`}`;
+/** The values as read, unrounded: shown when a check fails. */
+const exactCoord = (p: Pt) => `${p.lat}, ${p.lon}${p.ele === null ? "" : `, ${p.ele}`}`;
 
-function check(id: string, label: string, ok: boolean, expected: string, actual: string): Check {
+/**
+ * A passing check shows the shared display format. A failing one also shows the exact
+ * values, because a difference can be smaller than the display rounding.
+ */
+function check(id: string, label: string, ok: boolean, expected: string, actual: string, exact?: [string, string]): Check {
+  if (!ok && exact) {
+    expected = `${expected} (exact: ${exact[0]})`;
+    actual = `${actual} (exact: ${exact[1]})`;
+  }
   return { id, label, status: ok ? "pass" : "fail", expected, actual };
 }
 
@@ -54,13 +65,14 @@ export function importChecks(report: AnalyzeResponse, facts: SourceFacts): Check
   ];
   const s = report.start_point, e = report.end_point;
   const sp = { lat: s.latitude, lon: s.longitude, ele: s.elevation }, ep = { lat: e.latitude, lon: e.longitude, ele: e.elevation };
-  checks.push(check("I5", "Start point", samePoint(sp, facts.start), coord(facts.start), coord(sp)));
-  checks.push(check("I6", "End point", samePoint(ep, facts.end), coord(facts.end), coord(ep)));
+  checks.push(check("I5", "Start point", samePoint(sp, facts.start), coord(facts.start), coord(sp), [exactCoord(facts.start), exactCoord(sp)]));
+  checks.push(check("I6", "End point", samePoint(ep, facts.end), coord(facts.end), coord(ep), [exactCoord(facts.end), exactCoord(ep)]));
   const b = report.bounds, fb = facts.bounds;
   checks.push(check("I7", "Bounding box",
     b.min_latitude === fb.minLat && b.min_longitude === fb.minLon && b.max_latitude === fb.maxLat && b.max_longitude === fb.maxLon,
-    `${fb.minLat}, ${fb.minLon} → ${fb.maxLat}, ${fb.maxLon}`,
-    `${b.min_latitude}, ${b.min_longitude} → ${b.max_latitude}, ${b.max_longitude}`));
+    `${fmtCoord(fb.minLat, fb.minLon)} → ${fmtCoord(fb.maxLat, fb.maxLon)}`,
+    `${fmtCoord(b.min_latitude, b.min_longitude)} → ${fmtCoord(b.max_latitude, b.max_longitude)}`,
+    [`${fb.minLat}, ${fb.minLon} → ${fb.maxLat}, ${fb.maxLon}`, `${b.min_latitude}, ${b.min_longitude} → ${b.max_latitude}, ${b.max_longitude}`]));
 
   const stats = report.elevation_statistics, own = facts.elevation;
   if (!stats && !own) checks.push(na("I8", "Elevation statistics", "No elevation in the file"));
@@ -71,8 +83,10 @@ export function importChecks(report: AnalyzeResponse, facts: SourceFacts): Check
       Math.abs(stats.max_elevation - own.max) <= ELEVATION_STAT_M &&
       Math.abs(stats.min_elevation - own.min) <= ELEVATION_STAT_M;
     checks.push(check("I8", "Elevation statistics (ascent / descent / max / min)", ok,
-      own ? `${m(own.ascent)} / ${m(own.descent)} / ${m(own.max)} / ${m(own.min)}` : "none",
-      stats ? `${m(stats.total_ascent)} / ${m(stats.total_descent)} / ${m(stats.max_elevation)} / ${m(stats.min_elevation)}` : "none"));
+      own ? [own.ascent, own.descent, own.max, own.min].map(fmtElevation).join(" / ") : "none",
+      stats ? [stats.total_ascent, stats.total_descent, stats.max_elevation, stats.min_elevation].map(fmtElevation).join(" / ") : "none",
+      [own ? [own.ascent, own.descent, own.max, own.min].join(" / ") : "none",
+        stats ? [stats.total_ascent, stats.total_descent, stats.max_elevation, stats.min_elevation].join(" / ") : "none"]));
   }
 
   const t = report.time, ft = facts.times;
@@ -84,8 +98,9 @@ export function importChecks(report: AnalyzeResponse, facts: SourceFacts): Check
         parseTime(t.first) === ft.first && parseTime(t.last) === ft.last;
     }
     checks.push(check("I9", "Timestamps (count, first, last, backward steps)", ok,
-      ft ? `${ft.count}, ${new Date(ft.first).toISOString()}, ${new Date(ft.last).toISOString()}, ${ft.backwardSteps}` : "none",
-      t ? `${t.points_with_time}, ${t.first}, ${t.last}, ${t.backward_steps}` : "none"));
+      ft ? `${ft.count}, ${fmtTime(ft.first)}, ${fmtTime(ft.last)}, ${ft.backwardSteps} backward` : "none",
+      t ? `${t.points_with_time}, ${fmtTime(parseTime(t.first))}, ${fmtTime(parseTime(t.last))}, ${t.backward_steps} backward` : "none",
+      [ft ? `${new Date(ft.first).toISOString()}, ${new Date(ft.last).toISOString()}` : "none", t ? `${t.first}, ${t.last}` : "none"]));
   }
 
   checks.push(check("I10", "Segment gaps", report.distance.gap_count === facts.haversine.gapCount,
@@ -94,12 +109,13 @@ export function importChecks(report: AnalyzeResponse, facts: SourceFacts): Check
     const server = report.distance[method], own = facts[method];
     const id = method === "haversine" ? "I11" : "I12";
     if (!server) {
-      checks.push(na(id, `Distance (${method})`, `Computed at generation for tracks over 50,000 points; browser value ${m(own.totalM)}`));
+      checks.push(na(id, `Distance (${method})`, `Computed at generation for tracks over 50,000 points; browser value ${fmtDistance(own.totalM)}`));
       continue;
     }
     checks.push(check(id, `Distance and gap length (${method})`,
       withinTotal(server.total_distance_m, own.totalM) && withinTotal(server.gap_distance_m, own.gapM),
-      `${m(own.totalM)} + gaps ${m(own.gapM)}`, `${m(server.total_distance_m)} + gaps ${m(server.gap_distance_m)}`));
+      `${fmtDistance(own.totalM)} + gaps ${fmtDistance(own.gapM)}`, `${fmtDistance(server.total_distance_m)} + gaps ${fmtDistance(server.gap_distance_m)}`,
+      [`${own.totalM} + ${own.gapM} m`, `${server.total_distance_m} + ${server.gap_distance_m} m`]));
   }
   checks.push(check("I13", "Automatic method for this track", report.distance.auto_method === resolveMethod("auto", facts.points),
     resolveMethod("auto", facts.points), report.distance.auto_method));
@@ -201,7 +217,7 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   checks.push(check("R3", "Every track point identical (latitude, longitude, elevation, time)", pointIndex === -1,
     `${srcPoints.length} points unchanged`,
     pointIndex === -1 ? `${outPoints.length} points unchanged` :
-      `point ${pointIndex + 1}: ${outPoints[pointIndex] ? coord(outPoints[pointIndex]) : "missing"} (source ${srcPoints[pointIndex] ? coord(srcPoints[pointIndex]) : "none"})`));
+      `point ${pointIndex + 1}: ${outPoints[pointIndex] ? exactCoord(outPoints[pointIndex]) : "missing"} (source ${srcPoints[pointIndex] ? exactCoord(srcPoints[pointIndex]) : "none"})`));
   checks.push(check("R4", "Routes kept", output.routes === source.routes, `${source.routes}`, `${output.routes}`));
 
   const kept = output.waypoints.slice(0, source.waypoints.length);
@@ -219,8 +235,9 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   const analysed = report.distance[resolved];
   checks.push(check("R7", "Track distance (API vs browser)",
     serverTotalM !== null && withinTotal(serverTotalM, own.totalM) && (!analysed || analysed.total_distance_m === serverTotalM),
-    `${m(own.totalM)}${analysed ? `; analysis ${m(analysed.total_distance_m)}` : ""}`,
-    serverTotalM === null ? "not reported" : m(serverTotalM)));
+    `${fmtDistance(own.totalM)}${analysed ? `; analysis ${fmtDistance(analysed.total_distance_m)}` : ""}`,
+    serverTotalM === null ? "not reported" : fmtDistance(serverTotalM),
+    [`${own.totalM} m${analysed ? `; analysis ${analysed.total_distance_m} m` : ""}`, serverTotalM === null ? "not reported" : `${serverTotalM} m`]));
 
   const expected = serverTotalM === null ? [] : expectedMarkers({ source, prefix, stepKm, method, serverTotalM });
   checks.push(check("R8", "Generated waypoint count (output / API / estimate / expected)",
@@ -250,7 +267,8 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   const fixed = (kind: string) => expected.find(e => e.kind === kind);
   const exact = (label: string, id: string, e: ExpectedMarker | undefined) => {
     const w = e && byName.get(e.name);
-    return check(id, label, !!e && !!w && samePoint(e, w), e ? coord(e) : "—", w ? coord(w) : "missing");
+    return check(id, label, !!e && !!w && samePoint(e, w), e ? coord(e) : "—", w ? coord(w) : "missing",
+      [e ? exactCoord(e) : "—", w ? exactCoord(w) : "missing"]);
   };
   checks.push(exact("Trail head = first track point", "R11", fixed("TH")));
   checks.push(exact("Trail end = last track point", "R12", fixed("TE")));
@@ -266,7 +284,8 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
       Math.abs((wh.ele ?? NaN) - stats.max_elevation) <= ELEVATION_STAT_M &&
       Math.abs((wl.ele ?? NaN) - stats.min_elevation) <= ELEVATION_STAT_M;
     checks.push(check("R13", "Highest / lowest point (first occurrence, = analysis max / min)", ok,
-      `${hgh ? coord(hgh) : "—"} / ${lwt ? coord(lwt) : "—"}`, `${wh ? coord(wh) : "missing"} / ${wl ? coord(wl) : "missing"}`));
+      `${hgh ? coord(hgh) : "—"} / ${lwt ? coord(lwt) : "—"}`, `${wh ? coord(wh) : "missing"} / ${wl ? coord(wl) : "missing"}`,
+      [`${hgh ? exactCoord(hgh) : "—"} / ${lwt ? exactCoord(lwt) : "—"}`, `${wh ? exactCoord(wh) : "missing"} / ${wl ? exactCoord(wl) : "missing"}`]));
   }
 
   // Interpolated markers: position, elevation and on-track, against the browser's own walk.
@@ -288,11 +307,11 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   if (!interpolated.length) checks.push(na("R14", "Distance and halfway marker positions", "Track shorter than the interval and of zero length"));
   else {
     checks.push(check("R14", `Distance and halfway marker positions (≤ ${MARKER_POSITION_M} m)`, missing === 0 && worst <= MARKER_POSITION_M,
-      `${interpolated.length} markers`, missing ? `${missing} missing` : `largest offset ${m(worst)}`));
+      `${interpolated.length} markers`, missing ? `${missing} missing` : `largest offset ${fmtOffset(worst)}`));
     checks.push(check("R15", `Marker elevations (≤ ${MARKER_ELEVATION_M} m)`, missing === 0 && worstEle <= MARKER_ELEVATION_M,
-      "interpolated between the two track points", worstEle === Infinity ? "elevation present/absent mismatch" : `largest difference ${m(worstEle)}`));
+      "interpolated between the two track points", worstEle === Infinity ? "elevation present/absent mismatch" : `largest difference ${fmtOffset(worstEle)}`));
     checks.push(check("R16", `Markers lie on the track (≤ ${ON_TRACK_EXCESS_M} m off)`, missing === 0 && worstExcess <= ON_TRACK_EXCESS_M,
-      "on the segment between their two track points", `largest deviation ${m(worstExcess)}`));
+      "on the segment between their two track points", `largest deviation ${fmtOffset(worstExcess)}`));
   }
 
   const carried = expectedFromGpx10(input.sourceText);

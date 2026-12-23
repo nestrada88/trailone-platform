@@ -122,7 +122,7 @@ export default function RouteViews({ source, method, markers, selected, onSelect
           </g>
         )}
       </svg>
-      <p className="field-help">Track and waypoints to scale (azimuthal equidistant, WGS-84). Dashed lines join segment gaps, which are not counted as distance.{" "}Labels that would overlap are left out{dense ? `, and above ${DENSE} waypoints only the fixed points are labelled` : ""}; hover a point or a table row to see it.</p>
+      <p className="field-help">Track and waypoints to scale (azimuthal equidistant, WGS 84). Dashed lines join segment gaps, which are not counted as distance.{" "}Labels that would overlap are left out{dense ? `, and above ${DENSE} waypoints only the fixed points are labelled` : ""}; hover a point or a table row to see it.</p>
     </section>
   );
 }

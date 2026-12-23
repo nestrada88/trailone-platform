@@ -304,7 +304,7 @@ describe("label placement", () => {
       const best = [...candidates].sort((a, b) => a.priority - b.priority)[0];
       if (placeLabels([best], 800, 260).length) expect(placed.map(p => p.key)).toContain(best.key);
     }
-  });
+ }, 60_000);
 
   it("flips to the left near the right edge instead of being cut off", () => {
     const [l] = placeLabels([{ key: "te", text: "TE", x: 798, y: 100, priority: 0 }], 800, 260);

@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
 import { Check, ReviewResult, allPass, estimate, importChecks, reviewChecks, summarize } from "../verify/checks";
 import { ParsedGpx, parseGpx } from "../verify/gpx";
 import { SourceFacts, sourceFacts } from "../verify/measure";
 import { sha256Hex } from "../verify/sha256";
-import CheckList from "./CheckList";
+import CheckList, { KeepDates } from "./CheckList";
+import { fmtCoord, fmtDistance, fmtElevation, fmtTime } from "../format";
 import RouteViews from "./RouteViews";
 import { resolveMethod } from "../verify/geo";
 import type { ExpectedMarker } from "../verify/measure";
@@ -41,18 +42,19 @@ function elapsedLabel(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-function displayMeters(value: number): string {
-  return `${numberFormat.format(value)} m`;
-}
-function displayKm(metres: number): string {
-  return `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(metres / 1000)} km`;
-}
+const displayMeters = fmtElevation;
+const displayKm = fmtDistance;
 function displayDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
-const coordinate = (lat: number, lon: number) => `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+const coordinate = fmtCoord;
+
+/** A SHA-256 that may wrap only between 16-character groups; copying it gives one unbroken value. */
+export function Digest({ value }: { value: string }) {
+  const groups = value.match(/.{1,16}/g) ?? [];
+  return <dd className="digest">{groups.map((group, i) => <Fragment key={i}>{i > 0 && <wbr />}{group}</Fragment>)}</dd>;
+}
 
 export default function GuidedGPXWorkflow() {
   const [stage, setStage] = useState<Stage>(0);
@@ -67,6 +69,7 @@ export default function GuidedGPXWorkflow() {
   const [output, setOutput] = useState<GeneratedOutput | null>(null);
   const [digest, setDigest] = useState<string | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -245,7 +248,15 @@ export default function GuidedGPXWorkflow() {
 
         {stage === 0 && <div className="stage-content">
           <label className="form-label" htmlFor="gpx-file">GPX track file <span className="field-meta">REQUIRED</span></label>
-          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
+          <div
+            className={`drop-zone ${dragging ? "is-dragging" : ""}`}
+            onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) chooseFile(event.dataTransfer.files?.[0] ?? null); }}
+          >
+            <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
+            <span className="drop-hint">or drop a .gpx file here</span>
+          </div>
           <p className="field-help">Select an existing .gpx track. The server validates the structure, coordinates, and elevation data.</p>
           {file && <dl className="key-value"><div><dt>File</dt><dd>{file.name}</dd></div><div><dt>File size</dt><dd>{fileSize(file.size)}</dd></div><div><dt>Status</dt><dd>{analysis ? "Validated" : "Not yet validated"}</dd></div></dl>}
           <div className="button-row"><button className="primary-button" disabled={busy || !file || file.size > MAX_UPLOAD_BYTES} onClick={importFile} type="button">{busy ? "Validating…" : "Validate GPX"}<span aria-hidden="true">→</span></button></div>
@@ -267,7 +278,7 @@ export default function GuidedGPXWorkflow() {
               <div><dt>Start</dt><dd>{coordinate(analysis.start_point.latitude, analysis.start_point.longitude)}</dd></div>
               <div><dt>End</dt><dd>{coordinate(analysis.end_point.latitude, analysis.end_point.longitude)}</dd></div>
               <div><dt>Bounds</dt><dd>{coordinate(analysis.bounds.min_latitude, analysis.bounds.min_longitude)} → {coordinate(analysis.bounds.max_latitude, analysis.bounds.max_longitude)}</dd></div>
-              <div><dt>Recorded time (UTC)</dt><dd>{analysis.time ? `${analysis.time.first} → ${analysis.time.last} (${displayDuration(Date.parse(analysis.time.last) - Date.parse(analysis.time.first))})` : "No timestamps in the file"}</dd></div>
+              <div><dt>Recorded time</dt><dd><KeepDates text={analysis.time ? `${fmtTime(Date.parse(analysis.time.first))} → ${fmtTime(Date.parse(analysis.time.last))} (${displayDuration(Date.parse(analysis.time.last) - Date.parse(analysis.time.first))})` : "No timestamps in the file"} /></dd></div>
               <div><dt>Waypoints already in the file</dt><dd>{analysis.source_waypoints} (kept unchanged)</dd></div>
             </dl>
             {analysis.points_with_elevation > 0 && analysis.points_with_elevation < analysis.total_points && <p className="notice-band">Only {analysis.points_with_elevation.toLocaleString()} of {analysis.total_points.toLocaleString()} points have an elevation. Ascent, descent, minimum and maximum cover those points only; markers between points without elevation get no elevation.</p>}
@@ -313,13 +324,13 @@ export default function GuidedGPXWorkflow() {
           <CheckList title="REVIEW CHECKS / OUTPUT VS SOURCE" checks={output.review.checks} />
           {source && analysis && <RouteViews source={source.parsed} method={resolveMethod(method, analysis.total_points)} markers={drawn} selected={selectedMarker} onSelect={setSelectedMarker} />}
           <h3 className="section-title">GENERATED MARKERS</h3>
-          <div className="table-scroll marker-table-scroll">
+          <div className="check-table-wrap marker-table-scroll">
             <table className="check-table marker-table">
               <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Along track</th><th scope="col">Latitude, longitude</th><th scope="col">Elevation</th><th scope="col">Description</th></tr></thead>
               <tbody>{output.review.generated.map((w, index) => {
                 const expected = output.review.expected.find(e => e.name === (w.name ?? "").trim());
                 const name = (w.name ?? "").trim();
-                return <tr key={`${index}-${w.name}`} className={selectedMarker === name ? "is-selected" : undefined} onMouseEnter={() => setSelectedMarker(name)} onMouseLeave={() => setSelectedMarker(null)}><td className="marker-index">{String(index + 1).padStart(2, "0")}</td><td>{w.name}</td><td>{expected ? displayKm(expected.atM) : "—"}</td><td>{coordinate(w.lat, w.lon)}</td><td>{w.ele === null ? "—" : displayMeters(w.ele)}</td><td>{w.desc}</td></tr>;
+                return <tr key={`${index}-${w.name}`} className={selectedMarker === name ? "is-selected" : undefined} onMouseEnter={() => setSelectedMarker(name)} onMouseLeave={() => setSelectedMarker(null)}><td className="marker-index" data-label="#">{String(index + 1).padStart(2, "0")}</td><td data-label="Name">{w.name}</td><td data-label="Along track">{expected ? displayKm(expected.atM) : "—"}</td><td data-label="Latitude, longitude">{coordinate(w.lat, w.lon)}</td><td data-label="Elevation">{w.ele === null ? "—" : displayMeters(w.ele)}</td><td data-label="Description">{w.desc}</td></tr>;
               })}</tbody>
             </table>
           </div>
@@ -329,11 +340,10 @@ export default function GuidedGPXWorkflow() {
 
         {stage === 4 && output && <div className="stage-content">
           <div className="export-panel"><span className="export-glyph" aria-hidden="true">GPX</span><div><strong>{output.filename}</strong><p>{fileSize(output.blob.size)} · {output.count} waypoints · GPX XML</p></div></div>
-          <dl className="key-value"><div><dt>SHA-256</dt><dd className="digest">{digest ?? "Computing…"}</dd></div></dl>
+          <dl className="key-value"><div><dt>SHA-256</dt>{digest ? <Digest value={digest} /> : <dd className="digest">Computing…</dd>}</div></dl>
           <p className="field-help">The fingerprint is of the exact file being downloaded. To confirm the saved copy, run <code>sha256sum</code> on it and compare.</p>
           <div className="button-row"><button className="secondary-button" onClick={() => navigate(3)}>← Review</button><button className="primary-button" onClick={exportFile}>Download GPX <span aria-hidden="true">↓</span></button></div>
         </div>}
-        <div className="panel-bottom"><span>TRAILONE / GPX TOOLKIT</span><span>STEP {stage + 1} OF 5</span></div>
       </section>
     </div>
   );

@@ -13,17 +13,14 @@ export default function App() {
               <span className="brand-subtitle">GPX TOOLKIT / TRAIL PROCESSING</span>
             </div>
           </div>
-          <span className="header-detail">ROUTE DATA · WAYPOINTS · GPX 1.1</span>
         </div>
       </header>
       <main id="workflow" className="app-container">
         <div className="heading-block">
           <div>
-            <p className="eyebrow">TRAILONE / NAVIGATION DATA</p>
             <h1>Process a GPX track</h1>
             <p className="intro">Import, validate, configure, generate, review, and export waypoints without altering the source route geometry.</p>
           </div>
-          <p className="document-identifier">TO / GPX / 01</p>
         </div>
         <GuidedGPXWorkflow />
         <footer className="site-footer">
