@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Generate/check the UI CSS from the TrailOne palette files.
 
+Authority: brand/visual-identity/color/trailone.palette.json in
+nestrada88/trailone-brand-context (main 76b62aa, SHA-256 9b146dca...e554).
+frontend/brand/trailone.palette.json must be a byte-identical copy; its
+source images T1001-T1004 and their hashes live in that repository.
+
 1. brand/trailone.palette.json (approved, immutable) -> src/palette.css
 2. brand/trailone.ui-palette.json (Forest Dusk scheme)  -> src/ui-palette.css
    Every UI token must reproduce from its declared base-color mix, and every
@@ -16,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BRAND = ROOT / "frontend" / "brand"
 SOURCE = BRAND / "trailone.palette.json"
-EXPECTED_SOURCE_HASH = "092f71bb78c05738e8189c181a0c97454269caedddd3d16794d7622fc94107e9"
+EXPECTED_SOURCE_HASH = "9b146dca89cf77d107d7efe48c9cb786738c6fdf9fbd57f1a2f470b0e2d8e554"
 OUTPUT = ROOT / "frontend" / "src" / "palette.css"
 UI_SOURCE = BRAND / "trailone.ui-palette.json"
 UI_OUTPUT = ROOT / "frontend" / "src" / "ui-palette.css"
