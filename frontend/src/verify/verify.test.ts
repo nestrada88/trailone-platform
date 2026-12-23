@@ -319,3 +319,22 @@ describe("SHA-256", () => {
     expect(sha256Fallback(bytes)).toBe(await reference(bytes));
   });
 });
+
+// GPX 1.1 longitudes run from -180 (inclusive) to +180 (exclusive): the API writes a
+// source +180 as -180, the same meridian. The review must accept that and nothing else.
+describe("longitude +180 written as -180", () => {
+  const near = fixture("near_pole");
+  const asMinus180 = (text: string) => text.replace(/lon="-?180(\.0*)?"/g, 'lon="-180.0"');
+
+  it("the near-pole export with -180 passes every review check", () => {
+    const output = asMinus180(near.output);
+    expect(output).toContain('lon="-180.0"');
+    expect(output).not.toMatch(/lon="180(\.0*)?"/);
+    expect(failed(review(near, output).checks)).toEqual([]);
+  });
+
+  it("a different longitude at that point still fails R3", () => {
+    const output = asMinus180(near.output).replace(/(<trkpt[^>]*)lon="-180\.0"/, '$1lon="-179.9"');
+    expect(failed(review(near, output).checks)).toContain("R3");
+  });
+});
