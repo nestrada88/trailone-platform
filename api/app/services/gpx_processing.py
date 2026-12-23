@@ -687,6 +687,25 @@ def generate_waypoints(
     return waypoints
 
 
+def _write_lon_180_as_minus_180(root: ET.Element, ns: str) -> None:
+    """GPX 1.1 longitudeType is -180.0 <= value < 180.0, so +180 is outside it. Input
+    accepts +180 (the same meridian as -180); every exported point at exactly +180 is
+    written as -180, keeping the source's digits. No other value is touched."""
+    point_tags = {f'{{{ns}}}{tag}' for tag in ('wpt', 'rtept', 'trkpt')}
+    for elem in root.iter():
+        if elem.tag not in point_tags:
+            continue
+        text = elem.get('lon')
+        if text is None:
+            continue
+        try:
+            value = float(text)
+        except ValueError:
+            continue
+        if value == 180.0:
+            elem.set('lon', '-' + text.strip().lstrip('+'))
+
+
 def save_gpx_file(
     original_gpx,
     waypoints,
@@ -775,7 +794,8 @@ def save_gpx_file(
         if not coords:
             return None
         lats = [lat for lat, _ in coords]
-        lons = [lon for _, lon in coords]
+        # Bounds describe the points as written, so +180 counts as -180 here too.
+        lons = [-180.0 if lon == 180.0 else lon for _, lon in coords]
         return min(lats), min(lons), max(lats), max(lons)
 
     def _deepcopy_children(parent: Optional[ET.Element]):
@@ -937,6 +957,8 @@ def save_gpx_file(
         root_ext_el = ET.SubElement(final_root, _qname(gpx_ns, 'extensions'))
         for child in root_extension_children:
             root_ext_el.append(child)
+
+    _write_lon_180_as_minus_180(final_root, gpx_ns)
 
     try:
         xml_bytes = ET.tostring(final_root, encoding='utf-8', xml_declaration=True)

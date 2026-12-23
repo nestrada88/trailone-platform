@@ -104,7 +104,10 @@ def test_bounds_contain_every_exported_point(name):
     bounds = next(output.iter(f'{{{NS}}}bounds'))
     lo, hi = float(bounds.get('minlon')), float(bounds.get('maxlon'))
     lons = [float(p.get('lon')) for tag in POINT_TAGS for p in points(output, tag)]
-    assert lo == min(lons) and hi == max(lons)
+    # The API writes bounds with 8 decimals.
+    assert bounds.get('minlon') == f'{min(lons):.8f}' and bounds.get('maxlon') == f'{max(lons):.8f}'
+    assert in_gpx11_range(bounds.get('minlon')) and in_gpx11_range(bounds.get('maxlon'))
+    assert lo <= hi
 
 
 def test_generated_trail_end_at_180_is_written_as_minus_180():

@@ -49,6 +49,10 @@ function check(id: string, label: string, ok: boolean, expected: string, actual:
 const na = (id: string, label: string, why: string): Check => ({ id, label, status: "na", expected: why, actual: "—" });
 
 const samePoint = (a: GeoPoint, b: GeoPoint) => a.lat === b.lat && a.lon === b.lon && a.ele === b.ele;
+// Review only: the API writes a source +180 as -180 (GPX 1.1 allows -180 <= lon < 180),
+// the same meridian. Every other value must match exactly.
+const sameLon = (a: number, b: number) => a === b || (Math.abs(a) === 180 && Math.abs(b) === 180);
+const sameExported = (a: GeoPoint, b: GeoPoint) => a.lat === b.lat && sameLon(a.lon, b.lon) && a.ele === b.ele;
 
 // ---------------------------------------------------------------- Import (step 1)
 
@@ -198,9 +202,9 @@ function firstMismatch<T>(a: T[], b: T[], same: (x: T, y: T) => boolean): number
   return a.length === b.length ? -1 : n;
 }
 
-const sameTrackPoint = (a: TrackPoint, b: TrackPoint) => samePoint(a, b) && a.time === b.time;
+const sameTrackPoint = (a: TrackPoint, b: TrackPoint) => sameExported(a, b) && a.time === b.time;
 const trim = (v: string | null) => (v === null ? null : v.trim());
-const sameWaypoint = (a: Waypoint, b: Waypoint) => samePoint(a, b) && trim(a.name) === trim(b.name) && trim(a.desc) === trim(b.desc);
+const sameWaypoint = (a: Waypoint, b: Waypoint) => sameExported(a, b) && trim(a.name) === trim(b.name) && trim(a.desc) === trim(b.desc);
 
 export function reviewChecks(input: ReviewInput): ReviewResult {
   const { source, output, report, prefix, stepKm, method } = input;
@@ -267,7 +271,7 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   const fixed = (kind: string) => expected.find(e => e.kind === kind);
   const exact = (label: string, id: string, e: ExpectedMarker | undefined) => {
     const w = e && byName.get(e.name);
-    return check(id, label, !!e && !!w && samePoint(e, w), e ? coord(e) : "—", w ? coord(w) : "missing",
+    return check(id, label, !!e && !!w && sameExported(e, w), e ? coord(e) : "—", w ? coord(w) : "missing",
       [e ? exactCoord(e) : "—", w ? exactCoord(w) : "missing"]);
   };
   checks.push(exact("Trail head = first track point", "R11", fixed("TH")));
@@ -280,7 +284,7 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
     const hgh = fixed("HGH"), lwt = fixed("LWT");
     const wh = hgh && byName.get(hgh.name), wl = lwt && byName.get(lwt.name);
     const stats = report.elevation_statistics;
-    const ok = !!(hgh && lwt && wh && wl && stats) && samePoint(hgh, wh) && samePoint(lwt, wl) &&
+    const ok = !!(hgh && lwt && wh && wl && stats) && sameExported(hgh, wh) && sameExported(lwt, wl) &&
       Math.abs((wh.ele ?? NaN) - stats.max_elevation) <= ELEVATION_STAT_M &&
       Math.abs((wl.ele ?? NaN) - stats.min_elevation) <= ELEVATION_STAT_M;
     checks.push(check("R13", "Highest / lowest point (first occurrence, = analysis max / min)", ok,
