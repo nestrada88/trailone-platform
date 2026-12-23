@@ -174,10 +174,10 @@ describe("L6/L7 page shell", () => {
     expect(container.querySelector(".document-identifier")).toBeNull();
   });
 
-  it("keeps the official emblem, presented as a rounded card", () => {
+  it("shows the approved GPX Toolkit app icon, presented as a rounded card", () => {
     render(<App />);
-    const logo = screen.getByRole("img", { name: "TrailOne official source emblem" }) as HTMLImageElement;
-    expect(logo.getAttribute("src")).toBe("/trailone-primary.png");
+    const logo = screen.getByRole("img", { name: "TrailOne GPX Toolkit app icon" }) as HTMLImageElement;
+    expect(logo.getAttribute("src")).toBe("/TRAILONE_GPX_APP_ICON_APPROVED_v1.0.0.png");
     const decl = rules(".brand-logo").join(";");
     expect(decl).toMatch(/border-radius:\s*\d+px/);
     expect(decl).toMatch(/background:\s*var\(--trailone-canvas\)/); // the emblem's required background
