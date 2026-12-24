@@ -192,7 +192,7 @@ The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track
 |---|---|
 | 400 | The file or a parameter value is not accepted; `detail` is a message |
 | 413 | The request body is over the limit |
-| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 sent to `/distance`); `detail` is a list with one entry per problem, not a message |
+| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` sent to `/distance`); `detail` is a list with one entry per problem, not a message |
 | 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
 | 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception). If a reverse-geocoding setting is wrong, `detail` says that geocoding is unavailable and the API log has the reason |
 | 503 | The server is busy parsing other files |
@@ -271,6 +271,7 @@ The GPX uploader expects:
 - at least one track segment with two or more points
 - latitude from -90 to 90 and longitude from -180 to 180 for every track point, waypoint and route point; one outside gets the whole file refused
 - elevation is optional; when present it must be between -1000 and 9000 m (checked for every track point)
+- a real number wherever a track point, waypoint or route point has `<ele>`, `<magvar>`, `<geoidheight>`, `<hdop>`, `<vdop>`, `<pdop>` or `<ageofdgpsdata>`; `nan`, `inf` or a number too large to store gets the whole file refused, because GPX 1.1 cannot hold them
 
 Waypoint generation also needs:
 

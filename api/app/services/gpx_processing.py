@@ -445,6 +445,26 @@ def _require_wgs84(point, where: str) -> None:
         raise GPXProcessingError(f'Invalid longitude at {where}: {point.longitude}')
 
 
+# Decimal fields of every GPX point -> their gpxpy names.
+_DECIMAL_FIELDS = {
+    'ele': 'elevation',
+    'magvar': 'magnetic_variation',
+    'geoidheight': 'geoid_height',
+    'hdop': 'horizontal_dilution',
+    'vdop': 'vertical_dilution',
+    'pdop': 'position_dilution',
+    'ageofdgpsdata': 'age_of_dgps_data',
+}
+
+
+def _require_finite_fields(point, where: str) -> None:
+    """Refuse NaN and infinity: float() reads them, but GPX 1.1 decimals cannot hold them."""
+    for tag, name in _DECIMAL_FIELDS.items():
+        value = getattr(point, name)
+        if value is not None and not math.isfinite(value):
+            raise GPXProcessingError(f'Invalid <{tag}> at {where}: {value}')
+
+
 def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
     if not gpx.tracks:
         raise GPXProcessingError('GPX file contains no <trk> elements.')
@@ -491,12 +511,15 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
                 MIN_ELEVATION_M <= point.elevation <= MAX_ELEVATION_M
             ):
                 raise GPXProcessingError(f'Unrealistic elevation at point {index}: {point.elevation}')
+            _require_finite_fields(point, f'point {index}')
         # Waypoints and route points are exported unchanged, so theirs must be valid too.
         for index, waypoint in enumerate(gpx.waypoints):
             _require_wgs84(waypoint, f'waypoint {index}')
+            _require_finite_fields(waypoint, f'waypoint {index}')
         route_points = (point for route in gpx.routes for point in route.points)
         for index, point in enumerate(route_points):
             _require_wgs84(point, f'route point {index}')
+            _require_finite_fields(point, f'route point {index}')
 
     return {
         'points': all_points,
