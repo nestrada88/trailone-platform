@@ -105,19 +105,19 @@ describe("tampered output fails the check that guards it", () => {
     }],
     ["original waypoint renamed", "R5", d => { all(d, "wpt")[0].getElementsByTagNameNS("*", "name")[0].textContent = "Other"; }],
     ["original waypoint removed", "R5", d => { const w = all(d, "wpt")[1]; w.parentNode?.removeChild(w); }],
-    ["distance marker removed", "R8", d => { const w = named(d, "BAT_KM00.50"); w.parentNode?.removeChild(w); }],
-    ["extra marker added", "R8", d => { const w = named(d, "BAT_KM00.50"); w.parentNode?.insertBefore(w.cloneNode(true), w); }],
-    ["marker renamed", "R9", d => { named(d, "BAT_KM00.50").getElementsByTagNameNS("*", "name")[0].textContent = "BAT_KM00.55"; }],
-    ["marker description changed", "R10", d => { named(d, "BAT_KM00.25").getElementsByTagNameNS("*", "desc")[0].textContent = "1 km"; }],
-    ["marker moved 0.6 m", "R14", d => metresNorth(named(d, "BAT_KM00.50"), 0.6)],
+    ["distance marker removed", "R8", d => { const w = named(d, "BAT_KM000.50"); w.parentNode?.removeChild(w); }],
+    ["extra marker added", "R8", d => { const w = named(d, "BAT_KM000.50"); w.parentNode?.insertBefore(w.cloneNode(true), w); }],
+    ["marker renamed", "R9", d => { named(d, "BAT_KM000.50").getElementsByTagNameNS("*", "name")[0].textContent = "BAT_KM000.55"; }],
+    ["marker description changed", "R10", d => { named(d, "BAT_KM000.25").getElementsByTagNameNS("*", "desc")[0].textContent = "1 km"; }],
+    ["marker moved 0.6 m", "R14", d => metresNorth(named(d, "BAT_KM000.50"), 0.6)],
     ["marker elevation off by 1 m", "R15", d => {
-      const e = named(d, "BAT_KM00.75").getElementsByTagNameNS("*", "ele")[0]; e.textContent = String(Number(e.textContent) + 1);
+      const e = named(d, "BAT_KM000.75").getElementsByTagNameNS("*", "ele")[0]; e.textContent = String(Number(e.textContent) + 1);
     }],
-    ["halfway moved 2 m", "R14", d => metresNorth(named(d, "BAT_HLF"), 2)],
+    ["halfway moved 2 m", "R14", d => metresNorth(named(d, "BAT_MP"), 2)],
     ["trail head moved", "R11", d => metresNorth(named(d, "BAT_TH"), 0.01)],
     ["trail end moved", "R12", d => metresNorth(named(d, "BAT_TE"), 0.01)],
     ["highest point at another track point", "R13", d => {
-      const h = named(d, "BAT_HGH"), l = named(d, "BAT_LWT");
+      const h = named(d, "BAT_HE"), l = named(d, "BAT_LE");
       h.setAttribute("lat", l.getAttribute("lat") as string);
     }],
     ["track point time changed", "R3", d => {
@@ -225,7 +225,7 @@ describe("tampered output fails the check that guards it", () => {
   });
 
   it("a marker moved 0.4 m stays within tolerance", () => {
-    expect(failed(review(fixture(BASE), mutate(d => metresNorth(named(d, "BAT_KM00.50"), 0.4))).checks)).toEqual([]);
+    expect(failed(review(fixture(BASE), mutate(d => metresNorth(named(d, "BAT_KM000.50"), 0.4))).checks)).toEqual([]);
   });
 
   it("reported count, distance and method disagreements fail", () => {
@@ -238,7 +238,7 @@ describe("tampered output fails the check that guards it", () => {
 
   it("place names are accepted only when geocoding was on", () => {
     const f = fixture(BASE);
-    const withPlace = mutate(d => { named(d, "BAT_KM00.25").getElementsByTagNameNS("*", "desc")[0].textContent = "0.25 km Marker \u2014 San Juan"; });
+    const withPlace = mutate(d => { named(d, "BAT_KM000.25").getElementsByTagNameNS("*", "desc")[0].textContent = "0.25 km Marker \u2014 San Juan"; });
     expect(failed(review(f, withPlace).checks)).toContain("R10");
     expect(failed(review(f, withPlace, { geocoding: { resolved: 1, unresolved: 0, skipped: 0 } }).checks)).toEqual([]);
   });
@@ -308,10 +308,10 @@ describe("arithmetic", () => {
     expect(markerDecimals(1)).toBe(0);
     expect(markerDecimals(0.25)).toBe(2);
     expect(markerDecimals(0.123456789)).toBe(6);
-    expect(markerLabel(3, 0, "ABC")).toEqual({ name: "ABC_KM03", desc: "3 km Marker" });
+    expect(markerLabel(3, 0, "ABC")).toEqual({ name: "ABC_KM003", desc: "3 km Marker" });
     expect(markerLabel(120, 0, "ABC").name).toBe("ABC_KM120");
-    expect(markerLabel(0.5, 1, "ABC")).toEqual({ name: "ABC_KM00.5", desc: "0.5 km Marker" });
-    expect(markerLabel(0.30000000000000004, 1, "ABC").name).toBe("ABC_KM00.3");
+    expect(markerLabel(0.5, 1, "ABC")).toEqual({ name: "ABC_KM000.5", desc: "0.5 km Marker" });
+    expect(markerLabel(0.30000000000000004, 1, "ABC").name).toBe("ABC_KM000.3");
   });
 
   it("agrees with GeographicLib reference values", () => {

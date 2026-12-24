@@ -126,17 +126,17 @@ export function markerDecimals(stepKm: number): number {
   return 6;
 }
 
-/** API: marker_label. KM01 for whole km, KM00.5 otherwise. */
+/** API: marker_label. KM001 for whole km, KM000.5 otherwise. */
 export function markerLabel(distanceKm: number, decimals: number, prefix: string): { name: string; desc: string } {
   if (decimals === 0) {
     const whole = Math.round(distanceKm);
-    return { name: `${prefix}_KM${String(whole).padStart(2, "0")}`, desc: `${whole} km Marker` };
+    return { name: `${prefix}_KM${String(whole).padStart(3, "0")}`, desc: `${whole} km Marker` };
   }
   const fixed = distanceKm.toFixed(decimals);
-  return { name: `${prefix}_KM${fixed.padStart(3 + decimals, "0")}`, desc: `${fixed} km Marker` };
+  return { name: `${prefix}_KM${fixed.padStart(4 + decimals, "0")}`, desc: `${fixed} km Marker` };
 }
 
-export type MarkerKind = "TH" | "KM" | "HLF" | "TE" | "HGH" | "LWT";
+export type MarkerKind = "TH" | "KM" | "MP" | "TE" | "HE" | "LE";
 
 export interface ExpectedMarker extends GeoPoint {
   kind: MarkerKind;
@@ -199,7 +199,7 @@ export function expectedMarkers({ source, prefix, stepKm, method, generatedMarke
   let halfway: ExpectedMarker | null = null;
   if (measure.totalM > 0) {
     const { point, between } = locate(segments, measure, halfM);
-    halfway = { kind: "HLF", name: `${prefix}_HLF`, desc: "Halfway Point", ...point, atM: halfM, between };
+    halfway = { kind: "MP", name: `${prefix}_MP`, desc: "Halfway Point", ...point, atM: halfM, between };
   }
   if (halfway) {
     // API order: within the pair that reaches halfway, its distance markers come first.
@@ -214,8 +214,8 @@ export function expectedMarkers({ source, prefix, stepKm, method, generatedMarke
   if (withElevation.length) {
     const highest = withElevation.reduce((a, b) => ((b.ele as number) > (a.ele as number) ? b : a));
     const lowest = withElevation.reduce((a, b) => ((b.ele as number) < (a.ele as number) ? b : a));
-    result.push({ kind: "HGH", name: `${prefix}_HGH`, desc: "Highest Point", lat: highest.lat, lon: highest.lon, ele: highest.ele, atM: distanceTo(segments, measure, highest) });
-    result.push({ kind: "LWT", name: `${prefix}_LWT`, desc: "Lowest Point", lat: lowest.lat, lon: lowest.lon, ele: lowest.ele, atM: distanceTo(segments, measure, lowest) });
+    result.push({ kind: "HE", name: `${prefix}_HE`, desc: "Highest Point", lat: highest.lat, lon: highest.lon, ele: highest.ele, atM: distanceTo(segments, measure, highest) });
+    result.push({ kind: "LE", name: `${prefix}_LE`, desc: "Lowest Point", lat: lowest.lat, lon: lowest.lon, ele: lowest.ele, atM: distanceTo(segments, measure, lowest) });
   }
   return result;
 }

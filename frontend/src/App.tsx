@@ -10,7 +10,7 @@ export default function App() {
             <img className="brand-logo" src="/TRAILONE_GPX_APP_ICON_APPROVED_v1.0.0.png" alt="TrailOne GPX Toolkit app icon" width="72" height="72" />
             <div className="brand-words">
               <span className="brand-name">TrailOne</span>
-              <span className="brand-subtitle">GPX TOOLKIT / TRAIL PROCESSING</span>
+              <span className="brand-subtitle">GPX TOOLKIT</span>
             </div>
           </div>
         </div>

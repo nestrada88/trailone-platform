@@ -2,7 +2,7 @@
 
 Authority: nestrada88/trailone-brand-context,
 brand/visual-identity/iconography/applications/trailone-gpx/
-trailone.gpx.app-icon.release.v1.0.0.json (TRAILONE-GPX-APP-ICON-001 v1.0.0,
+trailone.gpx.app-icon.release.v1.0.1.json (TRAILONE-GPX-APP-ICON-001 v1.0.0,
 APPROVED; scope: TrailOne GPX Toolkit application icon master image). The release
 approves only the byte-identical master, so no resized derivative is used.
 """

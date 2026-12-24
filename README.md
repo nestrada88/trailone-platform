@@ -359,12 +359,12 @@ When waypoint generation succeeds, the downloaded GPX file contains:
   - a longitude of exactly +180 is written as -180, the same meridian, because GPX 1.1 allows only -180 ≤ longitude < 180
   - times are kept to the microsecond and coordinates to double precision (about 15 significant digits)
   - elements that GPX does not define where they stand, such as `<speed>` directly in a GPX 1.1 track point, are not exported; review check R18 names them
-- distance markers at the requested interval, named `PREFIX_KM01`, `PREFIX_KM02`, … for whole-km steps and `PREFIX_KM00.5`, `PREFIX_KM01.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
-- markers for the trail head, trail end and halfway point, plus the highest and lowest point when the track has elevation data
+- distance markers at the requested interval, named `PREFIX_KM001`, `PREFIX_KM002`, … for whole-km steps and `PREFIX_KM000.5`, `PREFIX_KM001.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
+- markers for the trail head (`PREFIX_TH`), trail end (`PREFIX_TE`) and halfway point (`PREFIX_MP`), plus the highest (`PREFIX_HE`) and lowest (`PREFIX_LE`) point when the track has elevation data. Files exported before this naming use `HLF`, `HGH`, `LWT` and two-digit kilometres; they are not changed when uploaded again
 - the uploaded file's own metadata:
-  - kept: name, description, author, copyright, links, keywords and extensions; a missing name, description, author or copyright gets a Trail One default
-  - replaced: the creator (Trail One), the metadata time (when the file was generated) and the bounds (computed from every point and waypoint in the output)
-  - always added: a link to Trail One on Wikiloc, unless the file already has it, and Trail One's own keywords after the file's
+  - kept: name, description, author, copyright, links, keywords and extensions; a missing name, description or author gets a TrailOne default; a missing copyright stays missing
+  - replaced: the creator (TrailOne GPX Toolkit), the metadata time (when the file was generated) and the bounds (computed from every point and waypoint in the output)
+  - always added: a link to TrailOne on Wikiloc, unless the file already has it, and TrailOne's own keywords after the file's
 - when reverse geocoding is enabled, a place name appended to each resolved waypoint description
 
 The download name is the upload name with the step size appended (for example `Volcán_1.0_wpt.gpx`); it is sent in `Content-Disposition` as `filename*` (UTF-8) with an ASCII `filename` fallback.
@@ -388,3 +388,7 @@ The download name is the upload name with the step size appended (for example `V
 - Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.
 - Verification battery: `api/tests/battery.py` holds the outlier GPX cases (gaps, partial or no elevation, duplicates, high-precision coordinates, 180° crossing, near-pole, times, GPX 1.0, links, extensions and metadata at every level, existing waypoints, zero length, tied extremes, the 50,000-point threshold, 200,000 points). `api/tests/test_v1_analysis_report.py` checks the API against independent references; `frontend/src/verify/verify.test.ts` runs the browser checks on real API output and on tampered copies. After changing generation or analysis, regenerate that output with `python scripts/gen_verify_fixtures.py` (`--check` reports stale fixtures).
 - Brand palette: `frontend/brand/trailone.palette.json` is a byte-identical copy of `brand/visual-identity/color/trailone.palette.json` in `nestrada88/trailone-brand-context` (SHA-256 `9b146dca89cf77d107d7efe48c9cb786738c6fdf9fbd57f1a2f470b0e2d8e554`), which also holds the source images `T1001.png`–`T1004.png`. All eight colours occur exactly in `T1001.png`–`T1003.png`. `python scripts/sync_palette.py --check` verifies the pinned copy and the interface scheme derived from it.
+
+## Logos and icons
+
+The TrailOne names, logos and icons, including `frontend/public/TRAILONE_GPX_APP_ICON_APPROVED_v1.0.0.png`, are not covered by any open-source license of this repository's code, now or later. All rights in them are reserved.

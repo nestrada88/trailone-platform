@@ -3,7 +3,7 @@
   "id": "forest-dusk",
   "name": "Forest Dusk",
   "version": "1.0.0",
-  "status": "PROPOSED",
+  "status": "APPROVED",
   "color_scheme": "dark",
   "base_palette": {
     "file": "trailone.palette.json",

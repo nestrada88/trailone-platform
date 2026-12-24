@@ -54,7 +54,7 @@ def test_generate_without_elevation_omits_highest_and_lowest():
     assert response.status_code == 200, response.text
     root = ET.fromstring(response.content)
     names = [w.findtext(f'{GPX11}name') for w in root.findall(f'{GPX11}wpt')]
-    assert sorted(names) == ['ABC_HLF', 'ABC_KM01', 'ABC_KM02', 'ABC_KM03', 'ABC_TE', 'ABC_TH']  # about 3.2 km
+    assert sorted(names) == ['ABC_KM001', 'ABC_KM002', 'ABC_KM003', 'ABC_MP', 'ABC_TE', 'ABC_TH']  # about 3.2 km
     assert int(response.headers['X-Waypoints-Generated']) == len(names) == 6
     assert all(w.find(f'{GPX11}ele') is None for w in root.findall(f'{GPX11}wpt'))
 
@@ -62,6 +62,6 @@ def test_generate_without_elevation_omits_highest_and_lowest():
 def test_waypoint_cap_counts_only_markers_that_will_exist():
     points = [gpxpy.gpx.GPXTrackPoint(12 + i * 0.001, -86.0) for i in range(30)]  # about 3.2 km
     waypoints = generate_waypoints(points, 'ABC', 1.0, distance_method='geodesic', max_waypoints=6)
-    assert len(waypoints) == 6  # TH, KM01-03, HLF, TE; no HGH/LWT
+    assert len(waypoints) == 6  # TH, KM001-03, MP, TE; no HE/LE
     with pytest.raises(GPXProcessingError, match='would generate 6 waypoints; the maximum is 5'):
         generate_waypoints(points, 'ABC', 1.0, distance_method='geodesic', max_waypoints=5)
