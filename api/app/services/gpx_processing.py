@@ -66,10 +66,7 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
         raise GPXProcessingError('GPX track contains no <trkseg> elements.')
     if not any(segment.points for segment in segments):
         raise GPXProcessingError('GPX segment contains no <trkpt> elements.')
-    # Distance is measured within segments, so one segment needs two points.
-    if not any(len(segment.points) >= 2 for segment in segments):
-        raise GPXProcessingError('GPX track must contain at least two points in one segment.')
-    # Coordinates and elevation of every point are checked by parse_gpx_file(strict=True).
+    # Point counts, coordinates and elevations are checked by parse_gpx_file(strict=True).
 
 
 _COUNT_CHUNK_BYTES = 1024 * 1024
@@ -440,6 +437,14 @@ def carry_gpx10_fields(gpx, content: bytes) -> None:
         ET.register_namespace(prefix, uri)
 
 
+def _require_wgs84(point, where: str) -> None:
+    """Refuse coordinates outside the WGS-84 ranges; NaN fails both comparisons."""
+    if not (-90 <= point.latitude <= 90):
+        raise GPXProcessingError(f'Invalid latitude at {where}: {point.latitude}')
+    if not (-180 <= point.longitude <= 180):
+        raise GPXProcessingError(f'Invalid longitude at {where}: {point.longitude}')
+
+
 def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
     if not gpx.tracks:
         raise GPXProcessingError('GPX file contains no <trk> elements.')
@@ -468,6 +473,9 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
         raise GPXProcessingError('No valid track points found in GPX file.')
     if len(all_points) < 2:
         raise GPXProcessingError('GPX track must contain at least two points.')
+    # Distance is measured within segments, so one segment needs two points.
+    if not any(len(segment_points) >= 2 for segment_points in segments):
+        raise GPXProcessingError('GPX track must contain at least two points in one segment.')
     if len(all_points) > max_points:
         raise GPXProcessingError(
             f'GPX file contains too many points ({len(all_points)}). Maximum allowed is {max_points}.'
@@ -478,14 +486,17 @@ def parse_gpx_file(gpx, strict: bool = True, max_points: int = 200_000) -> dict:
         for index, point in enumerate(all_points):
             if point.latitude is None or point.longitude is None:
                 raise GPXProcessingError(f'Missing coordinates at point {index}')
-            if not (-90 <= point.latitude <= 90):
-                raise GPXProcessingError(f'Invalid latitude at point {index}: {point.latitude}')
-            if not (-180 <= point.longitude <= 180):
-                raise GPXProcessingError(f'Invalid longitude at point {index}: {point.longitude}')
+            _require_wgs84(point, f'point {index}')
             if point.elevation is not None and not (
                 MIN_ELEVATION_M <= point.elevation <= MAX_ELEVATION_M
             ):
                 raise GPXProcessingError(f'Unrealistic elevation at point {index}: {point.elevation}')
+        # Waypoints and route points are exported unchanged, so theirs must be valid too.
+        for index, waypoint in enumerate(gpx.waypoints):
+            _require_wgs84(waypoint, f'waypoint {index}')
+        route_points = (point for route in gpx.routes for point in route.points)
+        for index, point in enumerate(route_points):
+            _require_wgs84(point, f'route point {index}')
 
     return {
         'points': all_points,
