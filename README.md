@@ -7,9 +7,9 @@ TrailOne is a full-stack web application for working with GPX hiking and trail d
 The application has two main parts:
 
 - A FastAPI backend that parses GPX files, validates them, computes elevation and distance metrics, and generates enriched GPX output.
-- A React + Vite frontend that provides a simple browser-based workflow for uploading a file and downloading the result.
+- A React + Vite frontend that guides you from upload to download and independently checks every result: it reads your file itself, computes its own values and blocks the export when a check fails.
 
-This makes the workflow suitable for trail planning, route review, and creating navigational marker files for hiking routes.
+This makes the workflow suitable for trail planning, route review, and creating navigational marker files for hiking routes. The checks confirm that the output matches your file, not that a route is safe, legal, accessible or passable; verify navigation in the field.
 
 ## Main features
 
@@ -24,6 +24,7 @@ This makes the workflow suitable for trail planning, route review, and creating 
   - lowest point
   - halfway point
 - Optionally append Nominatim place names to waypoint descriptions (reverse geocoding, off by default)
+- Check the result against an independent computation in the browser before export
 - Download the enriched GPX file directly from the browser
 - Expose the same functionality through a REST API for scripting or integration
 
@@ -32,9 +33,16 @@ This makes the workflow suitable for trail planning, route review, and creating 
 - [api/app/main.py](api/app/main.py) — FastAPI application entry point
 - [api/app/api/routes.py](api/app/api/routes.py) — API endpoints for health, analysis, waypoint generation, and distance calculation
 - [api/app/services/gpx_processing.py](api/app/services/gpx_processing.py) — GPX parsing, validation, statistics, and waypoint generation logic
+- [api/app/services/reverse_geocoding.py](api/app/services/reverse_geocoding.py) — optional Nominatim place names
+- [api/app/core/config.py](api/app/core/config.py) — API settings and their defaults
+- [api/tests/](api/tests) — backend tests
 - [frontend/src/components/GuidedGPXWorkflow.tsx](frontend/src/components/GuidedGPXWorkflow.tsx) — browser UI: import, configure, generate, review and export
 - [frontend/src/api/client.ts](frontend/src/api/client.ts) — frontend client for calling the API
+- [frontend/src/verify/](frontend/src/verify) — the browser's independent computations, checks and tolerances
+- [scripts/](scripts) — verification fixtures and palette generation
 - [docker-compose.yml](docker-compose.yml) — container orchestration for API and frontend
+
+The API has its own [README](api/README.md).
 
 ## Prerequisites
 
@@ -43,7 +51,7 @@ To run the application locally, you need:
 - Docker Desktop or Docker Engine with Docker Compose
 - Optional for local development:
   - Python 3.11+
-  - Node.js 22 or 24 (LTS; 18 and 20 are end of life)
+  - Node.js 22.22.2 or later in the 22 line, or 24.15 or later in the 24 line (the frontend tests need these versions; 18 and 20 are end of life)
 
 ## Running with Docker Compose
 
@@ -60,6 +68,8 @@ docker compose up --build
 - Frontend: http://localhost:81
 - API documentation: http://localhost:8000/docs
 - API health endpoint: http://localhost:81/v1/gpx/health/ready
+
+Port 81 is published on every network interface of the host, so other machines on your network can open the application and call the API through it, without authentication. To keep it on this machine, change `"81:80"` to `"127.0.0.1:81:80"` in `docker-compose.yml`.
 
 ### Stop the application
 
@@ -85,13 +95,33 @@ The API will be available at http://localhost:8000.
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Run the frontend tests with `npm test` (Vitest with jsdom; no browser or network needed).
-
 The frontend will be available at http://localhost:5173. The Vite dev server forwards `/v1/*` requests to the API at `http://127.0.0.1:8000`, as nginx does in Docker; set `VITE_API_PROXY_TARGET` to use another address.
+
+The dev server listens on every network interface, so other machines on your network can reach it and, through it, the API. To keep it on this machine, run `npm run dev -- --host 127.0.0.1` and open http://127.0.0.1:5173.
+
+## Development checks
+
+There is no CI, so run the checks locally. Set up both parts first (Python 3.11, the version in the Docker image, in the virtual environment above):
+
+```bash
+pip install -r api/requirements.txt -r api/requirements-dev.txt
+(cd frontend && npm ci)
+```
+
+Then, from the repository root:
+
+```bash
+(cd api && python -m pytest tests)                # backend tests
+(cd frontend && npm test && npm run build)        # frontend tests, type check and build
+python scripts/gen_verify_fixtures.py --check     # verification fixtures are current
+python scripts/sync_palette.py --check            # generated CSS matches the palettes
+```
+
+The tests make no external network requests, and the frontend tests (Vitest with jsdom) need no browser.
 
 ## Using the web interface
 
@@ -154,11 +184,24 @@ curl -X POST \
   --output lcst_waypoints.gpx
 ```
 
-The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track distance the markers were placed on and the method used.
+The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track distance the markers were placed on and the method used; `X-Waypoints-Generated` gives the number of waypoints added.
+
+### Errors
+
+| Status | Meaning |
+|---|---|
+| 400 | The file or a parameter value is not accepted; `detail` is a message |
+| 413 | The request body is over the limit |
+| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 sent to `/distance`); `detail` is a list with one entry per problem, not a message |
+| 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
+| 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception) |
+| 503 | The server is busy parsing other files |
 
 ### Reverse geocoding (optional)
 
 Set `reverse_geocode=true` to append a place name from a Nominatim server to each generated waypoint's `<desc>`, for example `Trail Head — El Crucero, Managua, Nicaragua`. It is off by default and makes no network request unless enabled.
+
+**Privacy:** when enabled, the API sends the latitude and longitude of the generated waypoints (7 decimals) to the server in `TRAILONE_REVERSE_GEOCODE_URL`, by default the public `nominatim.openstreetmap.org`. These show where the track goes. The file itself is never sent.
 
 ```bash
 curl -X POST \
@@ -172,7 +215,7 @@ curl -X POST \
 
 Behaviour:
 
-- One request per distinct waypoint coordinate, at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
+- One request per distinct waypoint coordinate when the lookup succeeds (a failed one is repeated, with its retries, for each waypoint at that coordinate), at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
 - Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required, redirects are refused and responses over 64 KiB are rejected.
 - A failed lookup is logged with its reason, never with the coordinates.
 - Successful answers are cached in memory (LRU); failures are not cached.
@@ -197,11 +240,11 @@ curl -N -X POST \
 {"type": "start", "total": 12}
 {"type": "progress", "done": 1, "total": 12, "resolved": 1, "unresolved": 0}
 ...
-{"type": "result", "filename": "trail_1.0_wpt.gpx", "waypoints_generated": 12, "reverse_geocoding": "on", "geocoding": {"resolved": 11, "unresolved": 1, "skipped": 0}, "gpx": "<?xml ..."}
+{"type": "result", "filename": "trail_1.0_wpt.gpx", "waypoints_generated": 12, "total_distance_m": 7421.3, "distance_method_used": "geodesic", "reverse_geocoding": "on", "geocoding": {"resolved": 11, "unresolved": 1, "skipped": 0}, "gpx": "<?xml ..."}
 ```
 
 - `start` gives the number of lookups planned (0 without reverse geocoding); one `progress` line follows each lookup; the last line is `result` (the GPX as a JSON string, with the counts that the plain response sends in headers) or `error` (`{"type": "error", "detail": "..."}`).
-- Invalid input, oversized files and busy limits are still reported as ordinary HTTP errors (400, 413, 429, 503) before the stream starts.
+- Invalid input, oversized files and busy limits are still reported as ordinary HTTP errors (400, 413, 422, 429, 503) before the stream starts.
 - If the client disconnects, the remaining lookups are not made.
 - Without that `Accept` header the response is unchanged (`application/gpx+xml`).
 
@@ -223,12 +266,18 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
 
 The GPX uploader expects:
 
-- a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case)
+- a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case), encoded in UTF-8
+- at least one track; every track in the file needs a segment and every segment a point, so one empty track or segment gets the whole file refused
+- at least one track segment with two or more points
+- valid latitude and longitude for every track point, in every track and segment
+- elevation is optional; when present it must be between -1000 and 9000 m (checked for every track point)
+
+Waypoint generation also needs:
+
+- a trail prefix of 3–6 uppercase letters (`trail_prefix`)
+- an interval above 0 and up to 100 km (`step_size`)
 
 The output is always GPX 1.1. For GPX 1.0 input, what 1.1 has no element for is moved into `<extensions>` of the same element, with its text unchanged: track-point `<speed>` and `<course>` into Garmin `TrackPointExtension` v2 (`gpxtpx:speed`, `gpxtpx:course`; a value already in such an extension is kept); waypoint and route-point `<speed>` and `<course>` as the GPX 1.0 elements themselves (`gpx10:` namespace); private elements from other namespaces unchanged. The review check R17 confirms each value. XML is parsed with Python's standard library on every install (gpxpy would otherwise switch to lxml when it is present).
-- at least one track, and one track segment with at least two points
-- valid latitude and longitude for every point, in every track and segment
-- elevation is optional; when present it must be between -1000 and 9000 m (checked for every point)
 
 Limits:
 
@@ -237,7 +286,15 @@ Limits:
 - at most 2 GPX files are parsed at once per API process (`TRAILONE_MAX_CONCURRENT_PARSES`); further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
 - maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
-The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it. If you raise the file limit, raise both body limits too, or uploads fail with HTTP 413.
+The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it.
+
+To raise the file limit, change all of these together, or uploads fail:
+
+- `TRAILONE_MAX_UPLOAD_SIZE_BYTES` and `TRAILONE_MAX_REQUEST_BODY_BYTES` (leave 1 MiB between them)
+- `client_max_body_size` in `frontend/nginx.conf`, and the byte count in its 413 message
+- `MAX_UPLOAD_BYTES` in `frontend/src/api/client.ts`, and the “20 MiB” text in `frontend/src/components/GuidedGPXWorkflow.tsx`
+
+Then rebuild the images and update the limit tests and both READMEs.
 
 ## Configuration
 
@@ -245,18 +302,20 @@ The backend uses environment variables with the `TRAILONE_` prefix. The defaults
 
 Settings are read once when the API process starts (all of them, including the reverse-geocoding ones); restart the API after changing any value.
 
-Useful settings include:
+General settings:
 
-- `TRAILONE_APP_NAME`
-- `TRAILONE_APP_VERSION`
-- `TRAILONE_DEBUG`
-- `TRAILONE_LOG_LEVEL`
-- `TRAILONE_MAX_UPLOAD_SIZE_BYTES`
-- `TRAILONE_MAX_REQUEST_BODY_BYTES` (default 22020096, 21 MiB; keep equal to nginx `client_max_body_size`)
-- `TRAILONE_MAX_POINTS`
-- `TRAILONE_MAX_GENERATED_WAYPOINTS` (default 5000)
-- `TRAILONE_MAX_CONCURRENT_PARSES` (default 2)
-- `TRAILONE_PARSE_WAIT_TIMEOUT_S` (default 30)
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRAILONE_APP_NAME` | `TrailOne GPX API` | Name shown in the API documentation and by `/health/ready` |
+| `TRAILONE_APP_VERSION` | `1.0.0` | Version shown in the same places |
+| `TRAILONE_DEBUG` | `false` | Answers HTTP 500 with the full traceback instead of the generic message; leave it off except while debugging |
+| `TRAILONE_LOG_LEVEL` | `INFO` | Log level |
+| `TRAILONE_MAX_UPLOAD_SIZE_BYTES` | `20971520` | GPX file limit (20 MiB); see [Input requirements](#input-requirements) before raising it |
+| `TRAILONE_MAX_REQUEST_BODY_BYTES` | `22020096` | Whole request body (21 MiB); keep equal to nginx `client_max_body_size` |
+| `TRAILONE_MAX_POINTS` | `200000` | Track points per file |
+| `TRAILONE_MAX_GENERATED_WAYPOINTS` | `5000` | Waypoints generated per request |
+| `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files parsed at once per process |
+| `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Wait for a free parse before HTTP 503 |
 
 Reverse geocoding settings:
 
@@ -273,10 +332,22 @@ Reverse geocoding settings:
 | `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` | `1` | Geocoding requests in progress at once per process; more get HTTP 429 |
 | `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` | `240` | Geocoding time per request; keep below the nginx `proxy_read_timeout` (300 s) |
 
-Example:
+### Setting values
+
+With Docker Compose, variables exported in your shell or written to a `.env` file do not reach the API container. Create `docker-compose.override.yml` next to `docker-compose.yml`; Compose merges it automatically:
+
+```yaml
+services:
+  api:
+    environment:
+      TRAILONE_LOG_LEVEL: DEBUG
+```
+
+Then run `docker compose up --build` again.
+
+Without Docker, export the variables before starting the API, or put them in a `.env` file in the directory you start it from (`api/`):
 
 ```bash
-export TRAILONE_MAX_UPLOAD_SIZE_BYTES=52428800
 export TRAILONE_LOG_LEVEL=DEBUG
 ```
 
@@ -290,7 +361,10 @@ When waypoint generation succeeds, the downloaded GPX file contains:
   - elements that GPX does not define where they stand, such as `<speed>` directly in a GPX 1.1 track point, are not exported; review check R18 names them
 - distance markers at the requested interval, named `PREFIX_KM01`, `PREFIX_KM02`, … for whole-km steps and `PREFIX_KM00.5`, `PREFIX_KM01.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
 - markers for the trail head, trail end and halfway point, plus the highest and lowest point when the track has elevation data
-- the uploaded file's own metadata (name, description, author, copyright, links, keywords), with Trail One defaults only for missing elements and Trail One as the creator
+- the uploaded file's own metadata:
+  - kept: name, description, author, copyright, links, keywords and extensions; a missing name, description, author or copyright gets a Trail One default
+  - replaced: the creator (Trail One), the metadata time (when the file was generated) and the bounds (computed from every point and waypoint in the output)
+  - always added: a link to Trail One on Wikiloc, unless the file already has it, and Trail One's own keywords after the file's
 - when reverse geocoding is enabled, a place name appended to each resolved waypoint description
 
 The download name is the upload name with the step size appended (for example `Volcán_1.0_wpt.gpx`); it is sent in `Content-Disposition` as `filename*` (UTF-8) with an ASCII `filename` fallback.
@@ -300,7 +374,8 @@ The download name is the upload name with the step size appended (for example `V
 - If the frontend cannot reach the API, confirm that both Docker services are running and that the frontend is using the same-origin proxy path.
 - If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the whole request body exceeded 21 MiB and was refused before being read, by nginx (`client_max_body_size` in `frontend/nginx.conf`) or by the API (`TRAILONE_MAX_REQUEST_BODY_BYTES`).
 - HTTP 429 means the per-client rate limit in nginx was reached, or a reverse-geocoding request is already running; wait and retry (the API sends `Retry-After`).
-- HTTP 500 answers with a generic message; the API log has the error and its traceback.
+- HTTP 422 means a form or JSON field is missing or malformed; `detail` lists each one.
+- HTTP 500 answers with a generic message, unless `TRAILONE_DEBUG` is on; the API log has the error and its traceback.
 - If the API returns validation errors, check that the GPX file contains track points and that the coordinates are valid.
 - If you want to inspect the API behavior interactively, open the Swagger UI at http://localhost:8000/docs.
 
@@ -308,7 +383,7 @@ The download name is the upload name with the step size appended (for example `V
 
 - The frontend proxies `/v1/*` requests to the API over the Docker network, so browser requests do not need manual CORS configuration.
 - nginx limits `/v1/*` to 60 requests per minute per client address, with bursts of 30; above that it answers HTTP 429. Behind another reverse proxy all clients share that proxy's address, so adjust the `limit_req_zone` key in `frontend/nginx.conf`.
-- The API has no authentication. Do not expose it to untrusted networks without adding one.
+- The API has no authentication. Do not expose it to untrusted networks without adding one; by default port 81 is already reachable from your local network (see [Access the application](#access-the-application)).
 - Builds are reproducible: the API image installs `api/requirements.lock` (exact versions with hashes) and the frontend image runs `npm ci` against `frontend/package-lock.json`. Base images pin the release line and OS (`python:3.11-slim-trixie`, `node:24-alpine3.24`, `nginx:1.30-alpine3.24`) and still receive patch updates on rebuild. After changing `api/requirements.txt`, regenerate the lock with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock` (in `api/`); after changing `frontend/package.json`, run `npm install` and commit `package-lock.json`.
 - Docker Compose publishes the API on `127.0.0.1:8000` only: it is reachable from the host for debugging and direct integration, but not from other machines. Remote clients go through nginx on port 81.
 - Verification battery: `api/tests/battery.py` holds the outlier GPX cases (gaps, partial or no elevation, duplicates, high-precision coordinates, 180° crossing, near-pole, times, GPX 1.0, links, extensions and metadata at every level, existing waypoints, zero length, tied extremes, the 50,000-point threshold, 200,000 points). `api/tests/test_v1_analysis_report.py` checks the API against independent references; `frontend/src/verify/verify.test.ts` runs the browser checks on real API output and on tampered copies. After changing generation or analysis, regenerate that output with `python scripts/gen_verify_fixtures.py` (`--check` reports stale fixtures).
