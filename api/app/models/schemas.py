@@ -11,7 +11,7 @@ DistanceMethod = Literal['auto', 'geodesic', 'haversine']
 class PointPayload(BaseModel):
     latitude: float = Field(..., ge=-90, le=90)
     longitude: float = Field(..., ge=-180, le=180)
-    elevation: Optional[float] = None
+    elevation: Optional[float] = Field(default=None, allow_inf_nan=False)
 
 
 class DistanceRequest(BaseModel):
