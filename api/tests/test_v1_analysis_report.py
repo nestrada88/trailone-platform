@@ -225,7 +225,7 @@ def test_cap_boundary_estimate():
     content = battery.case_exact_multiple()
     report = analyze(content)
     total = report['distance']['geodesic']['total_distance_m']
-    fixed = 5  # TH, TE, HLF, HGH, LWT
+    fixed = 5  # TH, TE, MP, HE, LE
     room = 5000 - fixed
     at_cap = math.ceil(total / room) / 1000  # the minimum step the API itself suggests
     assert expected_total_waypoints(report, at_cap, 'geodesic') <= 5000

@@ -167,7 +167,7 @@ describe("L6/L7 page shell", () => {
   it("has no filler labels or repeated branding", () => {
     const { container } = render(<App />);
     const text = container.textContent ?? "";
-    for (const filler of ["TO / GPX / 01", "ROUTE DATA · WAYPOINTS · GPX 1.1", "TRAILONE / NAVIGATION DATA", "TRAILONE / GPX TOOLKIT", "STEP 1 OF 5"]) {
+    for (const filler of ["TO / GPX / 01", "ROUTE DATA · WAYPOINTS · GPX 1.1", "TRAILONE / NAVIGATION DATA", "TRAILONE / GPX TOOLKIT", "STEP 1 OF 5", "TRAIL PROCESSING"]) {
       expect(text).not.toContain(filler);
     }
     expect(container.querySelector(".panel-bottom")).toBeNull();

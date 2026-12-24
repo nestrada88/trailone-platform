@@ -67,7 +67,7 @@ def test_second_concurrent_geocoding_request_gets_429(monkeypatch):
         geocoder.release.set()
         worker.join(10)
     assert first['r'].status_code == 200
-    assert first['r'].headers['X-Geocoded-Resolved'] == '6'  # TH, KM01, HLF, TE, HGH, LWT
+    assert first['r'].headers['X-Geocoded-Resolved'] == '6'  # TH, KM001, MP, TE, HE, LE
     # The slot is released afterwards.
     geocoder.release.set()
     assert generate(client, True).status_code == 200

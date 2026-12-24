@@ -1,7 +1,7 @@
 """B3: marker names are unique and state the real distance for any step size.
 
-Whole-km steps keep the KM01 format; fractional steps use as many decimals as the
-step needs (0.5 -> KM00.5, 0.25 -> KM00.25, 2.5 -> KM02.5).
+Whole-km steps keep the KM001 format; fractional steps use as many decimals as the
+step needs (0.5 -> KM000.5, 0.25 -> KM000.25, 2.5 -> KM002.5).
 """
 
 from __future__ import annotations
@@ -23,17 +23,17 @@ def markers(step: float, n: int = 101) -> list[tuple[str, str]]:
 
 def test_whole_km_step_keeps_existing_format():
     found = markers(1)
-    assert [n for n, _ in found] == [f'ABC_KM{i:02d}' for i in range(1, 12)]
+    assert [n for n, _ in found] == [f'ABC_KM{i:03d}' for i in range(1, 12)]
     assert found[0][1] == '1 km Marker'
 
 
 @pytest.mark.parametrize(
     'step, first_names, first_description',
     [
-        (0.5, ['ABC_KM00.5', 'ABC_KM01.0', 'ABC_KM01.5'], '0.5 km Marker'),
-        (0.25, ['ABC_KM00.25', 'ABC_KM00.50', 'ABC_KM00.75', 'ABC_KM01.00'], '0.25 km Marker'),
-        (2.5, ['ABC_KM02.5', 'ABC_KM05.0', 'ABC_KM07.5', 'ABC_KM10.0'], '2.5 km Marker'),
-        (0.1, ['ABC_KM00.1', 'ABC_KM00.2', 'ABC_KM00.3'], '0.1 km Marker'),
+        (0.5, ['ABC_KM000.5', 'ABC_KM001.0', 'ABC_KM001.5'], '0.5 km Marker'),
+        (0.25, ['ABC_KM000.25', 'ABC_KM000.50', 'ABC_KM000.75', 'ABC_KM001.00'], '0.25 km Marker'),
+        (2.5, ['ABC_KM002.5', 'ABC_KM005.0', 'ABC_KM007.5', 'ABC_KM010.0'], '2.5 km Marker'),
+        (0.1, ['ABC_KM000.1', 'ABC_KM000.2', 'ABC_KM000.3'], '0.1 km Marker'),
     ],
 )
 def test_fractional_steps_use_decimal_km(step, first_names, first_description):

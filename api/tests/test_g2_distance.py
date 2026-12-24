@@ -66,7 +66,7 @@ def test_zero_distance_and_invalid_input():
 
 def markers(method: str) -> list[str]:
     # 9 steps of 0.001 deg latitude at 12 N: 1.0008 km on the haversine sphere,
-    # 0.9955 km on the WGS-84 ellipsoid, so KM01 exists only with haversine.
+    # 0.9955 km on the WGS-84 ellipsoid, so KM001 exists only with haversine.
     points = ''.join(f'<trkpt lat="{12 + i * 0.001:.6f}" lon="-86"><ele>100</ele></trkpt>' for i in range(10))
     gpx = f'<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>{points}</trkseg></trk></gpx>'
     response = TestClient(app).post(
@@ -80,5 +80,5 @@ def markers(method: str) -> list[str]:
 
 
 def test_waypoint_generation_uses_the_requested_method():
-    assert 'ABC_KM01' in markers('haversine')
-    assert 'ABC_KM01' not in markers('geodesic')
+    assert 'ABC_KM001' in markers('haversine')
+    assert 'ABC_KM001' not in markers('geodesic')

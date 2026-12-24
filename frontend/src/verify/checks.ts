@@ -259,7 +259,7 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
 
   const names = generated.map(w => trim(w.name) ?? "");
   const unique = new Set(names).size === names.length;
-  const withoutHalf = (list: string[]) => list.filter(n => n !== `${prefix}_HLF`);
+  const withoutHalf = (list: string[]) => list.filter(n => n !== `${prefix}_MP`);
   const expectedNames = expected.map(w => w.name);
   const orderOk = withoutHalf(names).join("\n") === withoutHalf(expectedNames).join("\n");
   checks.push(check("R9", "Names: expected set, order, unique, prefix", unique && orderOk && names.length === expectedNames.length,
@@ -286,23 +286,23 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   checks.push(exact("Trail head = first track point", "R11", fixed("TH")));
   checks.push(exact("Trail end = last track point", "R12", fixed("TE")));
   if (srcPoints.every(p => p.ele === null)) {
-    const absent = !byName.has(`${prefix}_HGH`) && !byName.has(`${prefix}_LWT`);
+    const absent = !byName.has(`${prefix}_HE`) && !byName.has(`${prefix}_LE`);
     checks.push(absent ? na("R13", "Highest / lowest point", "No elevation in the file: markers correctly omitted") :
       check("R13", "Highest / lowest point", false, "omitted", "present"));
   } else {
-    const hgh = fixed("HGH"), lwt = fixed("LWT");
-    const wh = hgh && byName.get(hgh.name), wl = lwt && byName.get(lwt.name);
+    const highest = fixed("HE"), lowest = fixed("LE");
+    const wh = highest && byName.get(highest.name), wl = lowest && byName.get(lowest.name);
     const stats = report.elevation_statistics;
-    const ok = !!(hgh && lwt && wh && wl && stats) && sameExported(hgh, wh) && sameExported(lwt, wl) &&
+    const ok = !!(highest && lowest && wh && wl && stats) && sameExported(highest, wh) && sameExported(lowest, wl) &&
       Math.abs((wh.ele ?? NaN) - stats.max_elevation) <= ELEVATION_STAT_M &&
       Math.abs((wl.ele ?? NaN) - stats.min_elevation) <= ELEVATION_STAT_M;
     checks.push(check("R13", "Highest / lowest point (first occurrence, = analysis max / min)", ok,
-      `${hgh ? coord(hgh) : "—"} / ${lwt ? coord(lwt) : "—"}`, `${wh ? coord(wh) : "missing"} / ${wl ? coord(wl) : "missing"}`,
-      [`${hgh ? exactCoord(hgh) : "—"} / ${lwt ? exactCoord(lwt) : "—"}`, `${wh ? exactCoord(wh) : "missing"} / ${wl ? exactCoord(wl) : "missing"}`]));
+      `${highest ? coord(highest) : "—"} / ${lowest ? coord(lowest) : "—"}`, `${wh ? coord(wh) : "missing"} / ${wl ? coord(wl) : "missing"}`,
+      [`${highest ? exactCoord(highest) : "—"} / ${lowest ? exactCoord(lowest) : "—"}`, `${wh ? exactCoord(wh) : "missing"} / ${wl ? exactCoord(wl) : "missing"}`]));
   }
 
   // Interpolated markers: position, elevation and on-track, against the browser's own walk.
-  const interpolated = expected.filter(e => e.kind === "KM" || e.kind === "HLF");
+  const interpolated = expected.filter(e => e.kind === "KM" || e.kind === "MP");
   let worst = 0, worstEle = 0, worstExcess = 0, missing = 0;
   for (const e of interpolated) {
     const w = byName.get(e.name);

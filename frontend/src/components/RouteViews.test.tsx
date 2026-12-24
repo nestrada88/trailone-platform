@@ -90,35 +90,35 @@ describe("route views details", () => {
   });
 
   it("above 100 waypoints: small points, no marker lines, only fixed and selected labels", () => {
-    const dense = draw(fixture("random_11"), "BAT_KM00.123456");
+    const dense = draw(fixture("random_11"), "BAT_KM000.123456");
     expect(dense.markers.length).toBeGreaterThan(100);
     const [profile, plot] = Array.from(dense.container.querySelectorAll("svg"));
     expect(profile.querySelectorAll("line.route-marker-line").length).toBe(1); // the selected one
     const labels = Array.from(plot.querySelectorAll("text.route-marker-label")).map(t => t.textContent);
-    expect(labels).toContain("KM00.123456");
+    expect(labels).toContain("KM000.123456");
     expect(labels.filter(l => l?.startsWith("KM")).length).toBe(1);
     expect(plot.querySelector("circle.route-marker:not(.is-selected)")?.getAttribute("r")).toBe("2.5");
   });
 
   it("the selected waypoint is always labelled", () => {
-    const { container } = draw(fixture("gaps"), "BAT_HLF");
+    const { container } = draw(fixture("gaps"), "BAT_MP");
     for (const svg of Array.from(container.querySelectorAll("svg"))) {
-      expect(Array.from(svg.querySelectorAll("text.route-marker-label")).map(t => t.textContent)).toContain("HLF");
+      expect(Array.from(svg.querySelectorAll("text.route-marker-label")).map(t => t.textContent)).toContain("MP");
     }
   });
 
   it("hover and focus select a waypoint; the selected one is highlighted in both views", () => {
     const onSelect = vi.fn();
-    const { container } = draw(fixture("gaps"), "BAT_KM01", onSelect);
+    const { container } = draw(fixture("gaps"), "BAT_KM001", onSelect);
     expect(container.querySelectorAll("circle.is-selected").length).toBe(2);
     expect(container.querySelectorAll("line.route-marker-line.is-selected").length).toBe(1);
     const circle = container.querySelectorAll("svg")[1].querySelectorAll("circle.route-marker")[1];
     fireEvent.mouseEnter(circle);
-    expect(onSelect).toHaveBeenLastCalledWith("BAT_KM01");
+    expect(onSelect).toHaveBeenLastCalledWith("BAT_KM001");
     fireEvent.mouseLeave(circle);
     expect(onSelect).toHaveBeenLastCalledWith(null);
     fireEvent.focus(circle);
-    expect(onSelect).toHaveBeenLastCalledWith("BAT_KM01");
+    expect(onSelect).toHaveBeenLastCalledWith("BAT_KM001");
   });
 
   it("draws a scale bar of a round length", () => {

@@ -49,13 +49,13 @@ def test_gap_is_not_counted_and_markers_continue_across_segments():
     found = markers('1')
     km = [name for name, _ in found if '_KM' in name]
     # Two segments of about 5.45 km: 10 whole-km markers, not about 115.
-    assert km == [f'ABC_KM{i:02d}' for i in range(1, 11)]
+    assert km == [f'ABC_KM{i:03d}' for i in range(1, 11)]
     lat = dict(found)
-    assert lat['ABC_KM05'] < 12.05  # still in segment 1
-    assert lat['ABC_KM06'] > 13.0  # continues in segment 2, no restart
+    assert lat['ABC_KM005'] < 12.05  # still in segment 1
+    assert lat['ABC_KM006'] > 13.0  # continues in segment 2, no restart
     # Halfway of about 10.9 km lies at the end of segment 1 / start of segment 2,
     # never in the gap between them.
-    assert lat['ABC_HLF'] <= 12.049 or lat['ABC_HLF'] >= 13.0
+    assert lat['ABC_MP'] <= 12.049 or lat['ABC_MP'] >= 13.0
 
 
 def test_markers_never_fall_inside_the_gap():

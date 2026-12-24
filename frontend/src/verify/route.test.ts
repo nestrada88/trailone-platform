@@ -313,7 +313,7 @@ describe("label placement", () => {
   });
 
   it("two markers at the same spot get one label", () => {
-    const placed = placeLabels([{ key: "a", text: "KM03", x: 400, y: 100, priority: 1 }, { key: "b", text: "HLF", x: 401, y: 100, priority: 0 }], 800, 260);
+    const placed = placeLabels([{ key: "a", text: "KM003", x: 400, y: 100, priority: 1 }, { key: "b", text: "MP", x: 401, y: 100, priority: 0 }], 800, 260);
     expect(placed.map(p => p.key)).toEqual(["b"]);
   });
 });
