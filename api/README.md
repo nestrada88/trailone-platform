@@ -34,7 +34,7 @@ The API listens on http://localhost:8000; interactive documentation is at http:/
 - `POST /v1/gpx/generate-waypoints`: GPX 1.1 download with generated waypoints; with `Accept: application/x-ndjson`, a stream of progress lines while place names are looked up, then the result (see the root README, "Progress while geocoding")
 - `POST /v1/gpx/distance`: 3D distance between two points
 
-Responses: 200 with the GPX file (or the NDJSON stream when requested), 400 for invalid input (with a message), 413 for a request body over 21 MiB, 422 for a missing or malformed field (`detail` is a list, not a message), 429 when a reverse-geocoding request is already running, 503 when the server is busy parsing other files, 500 with a generic message for server faults (details are logged; with `TRAILONE_DEBUG=true` the response is the traceback).
+Responses: 200 with the GPX file (or the NDJSON stream when requested), 400 for invalid input (with a message), 413 for a request body over 21 MiB, 422 for a missing or malformed field (`detail` is a list, not a message), 429 when a reverse-geocoding request is already running, 503 when the server is busy parsing other files, 500 with a generic message for server faults (details are logged; with `TRAILONE_DEBUG=true` the response is the traceback) and, when a reverse-geocoding setting is wrong, for requests with `reverse_geocode=true`.
 
 ### Analyze
 

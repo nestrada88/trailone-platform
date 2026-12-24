@@ -194,7 +194,7 @@ The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track
 | 413 | The request body is over the limit |
 | 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 sent to `/distance`); `detail` is a list with one entry per problem, not a message |
 | 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
-| 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception) |
+| 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception). If a reverse-geocoding setting is wrong, `detail` says that geocoding is unavailable and the API log has the reason |
 | 503 | The server is busy parsing other files |
 
 ### Reverse geocoding (optional)
@@ -216,7 +216,7 @@ curl -X POST \
 Behaviour:
 
 - One request per distinct waypoint coordinate when the lookup succeeds (a failed one is repeated, with its retries, for each waypoint at that coordinate), at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
-- Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required, redirects are refused and responses over 64 KiB are rejected.
+- Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required (another address makes a geocoding request fail with HTTP 500), redirects are refused and responses over 64 KiB are rejected.
 - A failed lookup is logged with its reason, never with the coordinates.
 - Successful answers are cached in memory (LRU); failures are not cached.
 - A waypoint whose place cannot be resolved keeps its original description; geocoding failures never fail the request.
@@ -244,7 +244,7 @@ curl -N -X POST \
 ```
 
 - `start` gives the number of lookups planned (0 without reverse geocoding); one `progress` line follows each lookup; the last line is `result` (the GPX as a JSON string, with the counts that the plain response sends in headers) or `error` (`{"type": "error", "detail": "..."}`).
-- Invalid input, oversized files and busy limits are still reported as ordinary HTTP errors (400, 413, 422, 429, 503) before the stream starts.
+- Invalid input, oversized files, busy limits and a wrong geocoding setting are still reported as ordinary HTTP errors (400, 413, 422, 429, 500, 503) before the stream starts.
 - If the client disconnects, the remaining lookups are not made.
 - Without that `Accept` header the response is unchanged (`application/gpx+xml`).
 
@@ -269,7 +269,7 @@ The GPX uploader expects:
 - a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case), encoded in UTF-8
 - at least one track; every track in the file needs a segment and every segment a point, so one empty track or segment gets the whole file refused
 - at least one track segment with two or more points
-- valid latitude and longitude for every track point, in every track and segment
+- latitude from -90 to 90 and longitude from -180 to 180 for every track point, waypoint and route point; one outside gets the whole file refused
 - elevation is optional; when present it must be between -1000 and 9000 m (checked for every track point)
 
 Waypoint generation also needs:
@@ -375,7 +375,7 @@ The download name is the upload name with the step size appended (for example `V
 - If uploads fail, verify that the file is a valid GPX file and no larger than 20.0 MiB. HTTP 413 means the whole request body exceeded 21 MiB and was refused before being read, by nginx (`client_max_body_size` in `frontend/nginx.conf`) or by the API (`TRAILONE_MAX_REQUEST_BODY_BYTES`).
 - HTTP 429 means the per-client rate limit in nginx was reached, or a reverse-geocoding request is already running; wait and retry (the API sends `Retry-After`).
 - HTTP 422 means a form or JSON field is missing or malformed; `detail` lists each one.
-- HTTP 500 answers with a generic message, unless `TRAILONE_DEBUG` is on; the API log has the error and its traceback.
+- HTTP 500 answers with a generic message, unless `TRAILONE_DEBUG` is on; the API log has the error and its traceback. If the message says reverse geocoding is unavailable, find the reason in the API log and correct the `TRAILONE_REVERSE_GEOCODE_*` setting, or generate without it.
 - If the API returns validation errors, check that the GPX file contains track points and that the coordinates are valid.
 - If you want to inspect the API behavior interactively, open the Swagger UI at http://localhost:8000/docs.
 

@@ -35,6 +35,8 @@ from app.services.reverse_geocoding import (
 
 router = APIRouter(prefix='/v1/gpx', tags=['gpx'])
 
+_LOGGER = logging.getLogger(__name__)
+
 _geocoder_lock = threading.Lock()
 _geocoder: NominatimReverseGeocoder | None = None
 _geocode_slots: threading.BoundedSemaphore | None = None
@@ -101,7 +103,13 @@ def get_geocoder(settings: Settings) -> NominatimReverseGeocoder:
                     accept_language=settings.reverse_geocode_accept_language,
                 )
             except ValueError as exc:
-                raise GPXProcessingError(f'Reverse geocoding is misconfigured: {exc}') from exc
+                # A server setting is wrong, not the request: 500, with the reason in the log.
+                _LOGGER.error('Reverse geocoding is misconfigured: %s', exc)
+                raise HTTPException(
+                    status_code=500,
+                    detail='Reverse geocoding is unavailable: a server setting is wrong (see the API log). '
+                    'You can generate without reverse geocoding.',
+                ) from exc
         return _geocoder
 
 
@@ -206,7 +214,6 @@ async def elevation_endpoint(
     return await _analysis_response(content, file.filename or 'upload.gpx', settings)
 
 
-_LOGGER = logging.getLogger(__name__)
 NDJSON = 'application/x-ndjson'
 
 

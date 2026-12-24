@@ -305,11 +305,21 @@ def test_endpoint_geocoding_failure_still_returns_gpx(client, monkeypatch):
     assert descriptions(response.content)['TRK_TE'] == 'Trail End'
 
 
-def test_misconfigured_endpoint_is_reported(client, monkeypatch):
+@pytest.mark.parametrize('accept', ['*/*', 'application/x-ndjson'])
+def test_misconfigured_endpoint_is_a_server_fault(client, monkeypatch, caplog, accept):
+    """A bad server setting is a 500, not a 400; the reason goes to the log only."""
     settings = routes.get_settings().model_copy(update={'reverse_geocode_url': 'http://insecure.test/reverse'})
     monkeypatch.setattr(routes, '_geocoder', None)
-    with pytest.raises(routes.GPXProcessingError, match='misconfigured'):
-        routes.get_geocoder(settings)
+    monkeypatch.setitem(app.dependency_overrides, routes.get_settings, lambda: settings)
+    with caplog.at_level('ERROR'):
+        client.headers['Accept'] = accept
+        response = post(client, reverse_geocode='true')
+    assert response.status_code == 500
+    detail = response.json()['detail']
+    assert 'server setting' in detail and 'without reverse geocoding' in detail
+    assert 'HTTPS' not in detail and 'insecure.test' not in response.text
+    assert any('must be a valid HTTPS URL' in record.getMessage() for record in caplog.records)
+    assert post(client).status_code == 200  # generation without geocoding is not affected
 
 
 # -- default transport against a local HTTP server ---------------------------
