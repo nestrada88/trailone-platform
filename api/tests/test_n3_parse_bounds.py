@@ -36,6 +36,42 @@ def test_count_is_exact_and_namespace_aware():
     assert count_points(b'<gpx><trk><trkseg><trkpt lat="1" lon="1"/></trkseg></trk></gpx>', 100) == 1
 
 
+def test_elements_of_every_kind_are_limited():
+    base = 3 + 5  # gpx, trk, trkseg and the points
+    for extra in ('<rte/>', '<link href="a"/>', '<extensions><a><b/></a></extensions>'):
+        size = base + extra.count('<') - extra.count('</')
+        assert count_points(gpx(5, extra), 100, size) == 5
+        with pytest.raises(GPXProcessingError, match=f'more than {size - 1} XML elements'):
+            count_points(gpx(5, extra), 100, size - 1)
+
+
+@pytest.mark.parametrize('path', ['/v1/gpx/analyze', '/v1/gpx/elevation', '/v1/gpx/generate-waypoints'])
+def test_too_many_elements_never_reach_the_full_parse(monkeypatch, path):
+    def full_parse_must_not_run(*args, **kwargs):
+        raise AssertionError('full parse ran for an oversized file')
+
+    monkeypatch.setattr(gpx_processing, 'parse_gpx_bytes', full_parse_must_not_run)
+    limit = get_settings().max_elements
+    assert limit == 1_000_000
+    data = {'trail_prefix': 'ABC', 'step_size': '1'} if 'generate' in path else None
+    response = TestClient(app).post(path, files={'file': ('t.gpx', gpx(2, '<rte/>' * limit))}, data=data)
+    assert response.status_code == 400
+    assert response.json() == {
+        'detail': f'GPX file contains more than {limit} XML elements. Maximum allowed is {limit}.'
+    }
+
+
+def test_a_recording_with_sensors_on_every_point_fits():
+    """The densest usual recording that fits in the 20 MiB upload stays under the limit."""
+    point = (
+        '<trkpt lat="12.12345" lon="-86.12345"><ele>12.3</ele><time>2026-01-01T00:00:00Z</time><extensions>'
+        '<ns3:TrackPointExtension><ns3:atemp>21</ns3:atemp><ns3:hr>120</ns3:hr><ns3:cad>60</ns3:cad>'
+        '</ns3:TrackPointExtension></extensions></trkpt>'
+    )
+    points = get_settings().max_upload_size_bytes // len(point)
+    assert points * point.count('</') < 0.8 * get_settings().max_elements
+
+
 def test_count_stops_at_the_limit():
     with pytest.raises(GPXProcessingError, match='more than 10 points. Maximum allowed is 10.'):
         count_points(gpx(11), 10)

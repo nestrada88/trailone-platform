@@ -79,7 +79,7 @@ def parse_slot(settings: Settings) -> Iterator[None]:
 def analyze_with_report(content: bytes, filename: str, settings: Settings) -> dict:
     """analyze_gpx, the source description and the distances shown before generation."""
     with parse_slot(settings):
-        analysis = analyze_gpx(content, filename, settings.max_points)
+        analysis = analyze_gpx(content, filename, settings.max_points, settings.max_elements)
         analysis['source'] = describe_source(analysis['gpx'], analysis['parsed'])
         analysis['distance'] = measure_for_analysis(analysis['parsed'])
         return analysis
@@ -350,7 +350,7 @@ async def generate_waypoints_endpoint(
 
     def prepare():
         # Blocking work (parsing, distances) runs off the event loop.
-        analysis = analyze_gpx(content, filename, settings.max_points)
+        analysis = analyze_gpx(content, filename, settings.max_points, settings.max_elements)
         gpx = analysis['gpx']
         parsed = analysis['parsed']
         validate_request_inputs(gpx, filename, trail_prefix, step_size)
