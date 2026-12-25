@@ -216,7 +216,7 @@ curl -X POST \
 Behaviour:
 
 - One request per distinct waypoint coordinate when the lookup succeeds (a failed one is repeated, with its retries, for each waypoint at that coordinate), at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
-- Network errors, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required (another address makes a geocoding request fail with HTTP 500), redirects are refused and responses over 64 KiB are rejected.
+- Network errors, broken HTTP replies, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required (another address makes a geocoding request fail with HTTP 500), redirects are refused, and responses over 64 KiB, unreadable JSON and place names with characters that XML cannot hold are rejected.
 - A failed lookup is logged with its reason, never with the coordinates.
 - Successful answers are cached in memory (LRU); failures are not cached.
 - A waypoint whose place cannot be resolved keeps its original description; geocoding failures never fail the request.
@@ -272,6 +272,7 @@ The GPX uploader expects:
 - latitude from -90 to 90 and longitude from -180 to 180 for every track point, waypoint and route point; one outside gets the whole file refused
 - elevation is optional; when present it must be between -1000 and 9000 m (checked for every track point)
 - a real number wherever a track point, waypoint or route point has `<ele>`, `<magvar>`, `<geoidheight>`, `<hdop>`, `<vdop>`, `<pdop>` or `<ageofdgpsdata>`; `nan`, `inf` or a number too large to store gets the whole file refused, because GPX 1.1 cannot hold them
+- a readable `<time>` wherever a track point, waypoint or route point has one, such as `2026-01-31T08:30:00Z`; a date alone, a leap second (`23:59:60`) or a time outside the years 1 to 9999 in UTC gets the whole file refused, because it could not be kept in the output. An empty `<time>` counts as no time
 
 Waypoint generation also needs:
 
