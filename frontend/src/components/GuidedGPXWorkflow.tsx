@@ -1,5 +1,5 @@
-import { Fragment, useMemo, useRef, useState } from "react";
-import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints } from "../api/client";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints, readFileText } from "../api/client";
 import { Check, ReviewResult, allPass, estimate, importChecks, reviewChecks, summarize } from "../verify/checks";
 import { ParsedGpx, parseGpx } from "../verify/gpx";
 import { SourceFacts, sourceFacts } from "../verify/measure";
@@ -80,6 +80,27 @@ export default function GuidedGPXWorkflow() {
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
+  // A new stage replaces the button that opened it, which would leave keyboard and
+  // screen-reader users at the top of the page: move focus to the stage's heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shownStage = useRef<Stage>(0);
+  useEffect(() => {
+    if (shownStage.current !== stage) heading.current?.focus();
+    shownStage.current = stage;
+  }, [stage]);
+
+  // A file dropped beside the drop zone would make the browser leave the page and lose the work.
+  useEffect(() => {
+    const ignore = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", ignore);
+    window.addEventListener("drop", ignore);
+    return () => { window.removeEventListener("dragover", ignore); window.removeEventListener("drop", ignore); };
+  }, []);
+
   const intervalNumber = Number(interval);
   const formatValid = /^[A-Z]{3,6}$/.test(prefix) && interval.trim() !== "" && Number.isFinite(intervalNumber) && intervalNumber > 0 && intervalNumber <= 100;
   const plan = useMemo(
@@ -123,7 +144,7 @@ export default function GuidedGPXWorkflow() {
       const result = await analyzeGpx(file);
       if (version !== fileVersion.current) return; // another file was chosen meanwhile
       // The browser reads the same file itself and checks every value the API reported.
-      const text = await file.text();
+      const text = await readFileText(file);
       const parsed = parseGpx(text);
       const facts = sourceFacts(parsed);
       const checks = importChecks(result, facts);
@@ -233,7 +254,7 @@ export default function GuidedGPXWorkflow() {
       <section className="workflow-panel" aria-labelledby="stage-title">
         <div className="stage-heading">
           <p className="eyebrow">STAGE {String(stage + 1).padStart(2, "0")} / 05</p>
-          <h2 id="stage-title">{stages[stage].label}</h2>
+          <h2 id="stage-title" ref={heading} tabIndex={-1}>{stages[stage].label}</h2>
           <p className="stage-detail">{[
             "Load a GPX track. The API analyses it and the browser checks the analysis against its own reading of the file.",
             "Check the source track, then set the marker rules. The estimate shows the result before anything is generated.",
@@ -254,7 +275,7 @@ export default function GuidedGPXWorkflow() {
             onDragLeave={() => setDragging(false)}
             onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) chooseFile(event.dataTransfer.files?.[0] ?? null); }}
           >
-            <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
+            <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" disabled={busy} onClick={event => { event.currentTarget.value = ""; /* so the same file, once corrected, can be chosen again */ }} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
             <span className="drop-hint">or drop a .gpx file here</span>
           </div>
           <p className="field-help">Select an existing .gpx track. The server validates the structure, coordinates, and elevation data.</p>

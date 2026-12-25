@@ -50,31 +50,67 @@ const API_BASE = "/v1/gpx";
 /** Same limit as the API (TRAILONE_MAX_UPLOAD_SIZE_BYTES); the API stays authoritative. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
+const UNREADABLE_FILE = "The file could not be read. If it was changed or moved after you chose it, choose it again.";
+const UNREACHABLE = "The server could not be reached. Check that the application is running and try again.";
+const UNREADABLE_ANSWER = "The server's answer could not be read. Try again.";
+const CLOSED_EARLY = "The connection closed before the result arrived.";
+
+/** `detail` is a message, or for HTTP 422 a list with one entry per problem. */
+function detailText(detail: unknown): string | null {
+  if (typeof detail === "string") return detail || null;
+  if (!Array.isArray(detail)) return null;
+  const problems = detail.flatMap(({ loc, msg }: { loc?: unknown[]; msg?: unknown }) =>
+    typeof msg === "string" ? [`${loc?.length ? `${loc[loc.length - 1]}: ` : ""}${msg}`] : []);
+  return problems.length ? `The server refused the request. ${problems.join("; ")}` : null;
+}
+
 async function ensureOk(response: Response) {
   if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
+    let message: string | null = null;
     try {
-      const payload = await response.json();
-      message = payload?.detail || payload?.message || message;
+      message = detailText((await response.json())?.detail);
     } catch {
-      // Keep default fallback
+      // not JSON: nginx answers 502 and 504 itself when the API does not
     }
-    throw new Error(message);
+    const unavailable = response.status === 502 || response.status === 504;
+    throw new Error(message ?? (unavailable
+      ? `The API is not answering (status ${response.status}). Check that it is running and try again.`
+      : `Request failed with status ${response.status}`));
   }
   return response;
+}
+
+/** The file's text. A file changed or moved after it was chosen can no longer be read. */
+export async function readFileText(file: File): Promise<string> {
+  try {
+    return await file.text();
+  } catch {
+    throw new Error(UNREADABLE_FILE);
+  }
+}
+
+/** POST with a file. fetch gives the same TypeError for an unreachable server and an unreadable file. */
+async function post(path: string, file: File, body: FormData, headers?: HeadersInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: "POST", body, headers });
+  } catch {
+    await readFileText(file);
+    throw new Error(UNREACHABLE);
+  }
+  return ensureOk(response);
 }
 
 export async function analyzeGpx(file: File): Promise<AnalyzeResponse> {
   const formData = new FormData();
   formData.append("file", file);
 
-  const response = await fetch(`${API_BASE}/analyze`, {
-    method: "POST",
-    body: formData
-  });
-
-  await ensureOk(response);
-  return response.json();
+  const response = await post("/analyze", file, formData);
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(UNREADABLE_ANSWER);
+  }
 }
 
 export interface GeocodingSummary {
@@ -181,7 +217,7 @@ async function readStreamedResult(
 ): Promise<GenerationResult> {
   let result: GenerationResult | null = null;
   let failure: string | null = null;
-  await readNdjson(response, event => {
+  const onEvent = (event: StreamEvent) => {
     if (event.type === "start") onProgress({ done: 0, total: event.total });
     else if (event.type === "progress") onProgress({ done: event.done, total: event.total });
     else if (event.type === "error") failure = event.detail;
@@ -195,9 +231,14 @@ async function readStreamedResult(
         distanceMethod: readMethod(event.distance_method_used)
       };
     }
-  });
+  };
+  try {
+    await readNdjson(response, onEvent);
+  } catch {
+    throw new Error(CLOSED_EARLY); // cut off while reading, or in the middle of a line
+  }
   if (failure) throw new Error(failure);
-  if (!result) throw new Error("The connection closed before the result arrived.");
+  if (!result) throw new Error(CLOSED_EARLY);
   return result;
 }
 
@@ -221,20 +262,20 @@ export async function generateWaypoints(
   formData.append("reverse_geocode", reverseGeocode ? "true" : "false");
 
   const streaming = reverseGeocode && onProgress !== undefined;
-  const response = await fetch(`${API_BASE}/generate-waypoints`, {
-    method: "POST",
-    body: formData,
-    headers: streaming ? { Accept: NDJSON } : undefined
-  });
-
-  await ensureOk(response);
+  const response = await post("/generate-waypoints", file, formData, streaming ? { Accept: NDJSON } : undefined);
   if (streaming && onProgress && (response.headers.get("Content-Type") ?? "").includes(NDJSON)) {
     return readStreamedResult(response, onProgress);
   }
   const disposition = response.headers.get("Content-Disposition");
   const filename = filenameFromDisposition(disposition);
+  let blob: Blob;
+  try {
+    blob = await response.blob();
+  } catch {
+    throw new Error(CLOSED_EARLY);
+  }
   return {
-    blob: await response.blob(),
+    blob,
     filename,
     generatedCount: response.headers.get("X-Waypoints-Generated"),
     totalDistanceM: readDistance(response.headers.get("X-Total-Distance-M")),
