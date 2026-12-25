@@ -15,7 +15,6 @@ export interface AnalyzeResponse {
   tracks: number;
   segments: number;
   total_points: number;
-  waypoints_generated?: number | null;
   /** null when the track has no elevation data */
   elevation_statistics: {
     total_ascent: number;

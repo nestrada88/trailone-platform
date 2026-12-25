@@ -192,7 +192,7 @@ The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track
 |---|---|
 | 400 | The file or a parameter value is not accepted; `detail` is a message |
 | 413 | The request body is over the limit |
-| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` or 9001 m sent to `/distance`); `detail` is a list with one entry per problem, not a message |
+| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` or 9001 m, or a misspelled field such as `elev`, sent to `/distance`); `detail` is a list with one entry per problem, not a message |
 | 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
 | 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception). If a reverse-geocoding setting is wrong, `detail` says that geocoding is unavailable and the API log has the reason |
 | 503 | The server is busy processing other files |
@@ -262,7 +262,7 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
   }'
 ```
 
-Elevations are optional and follow the same range as a file's track points, -1000 to 9000 m.
+Elevations are optional and follow the same range as a file's track points, -1000 to 9000 m. A field the endpoint does not know, such as `elev`, is refused with HTTP 422.
 
 ## Input requirements
 
