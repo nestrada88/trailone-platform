@@ -10,16 +10,23 @@ const TPX_ORDER = ["hr", "atemp", "wtemp", "depth", "cad", "speed", "course", "b
 export interface Carried {
   /** location -> ordered "name=value" list of speed/course (and the rest of TrackPointExtension) */
   fields: Map<string, string[]>;
-  /** location -> private elements, as "{ns}name[attrs]=text" */
+  /** location -> private elements, as written by describe() */
   privates: Map<string, string[]>;
 }
 
 const kids = (el: Element) => Array.from(el.children);
 const named = (el: Element, ns: string, name: string) => kids(el).filter(c => c.namespaceURI === ns && c.localName === name);
 const text = (el: Element) => (el.textContent ?? "").trim();
-function describe(el: Element): string {
-  const attrs = Array.from(el.attributes).filter(a => !a.name.startsWith("xmlns")).map(a => `${a.name}=${a.value}`).sort().join(",");
-  return `{${el.namespaceURI ?? ""}}${el.localName}[${attrs}]=${text(el)}`;
+
+/** A private or extension element with everything inside it: namespace, name, attributes, text, children. */
+export function describe(el: Element): string {
+  const attributes = Array.from(el.attributes).filter(a => a.name !== "xmlns" && !a.name.startsWith("xmlns:"))
+    .map(a => `${a.namespaceURI ? `{${a.namespaceURI}}` : ""}${a.localName}=${JSON.stringify(a.value)}`).sort().join(",");
+  const content = Array.from(el.childNodes).map(node => {
+    if (node.nodeType === 1) return describe(node as Element);
+    return node.nodeType === 3 || node.nodeType === 4 ? (node.textContent ?? "").trim() : "";
+  }).join("");
+  return `{${el.namespaceURI ?? ""}}${el.localName}[${attributes}](${content})`;
 }
 
 function parse(source: string): Element {

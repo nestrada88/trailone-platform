@@ -2,7 +2,7 @@
 // values and extensions of routes, waypoints, tracks and points, and the file's metadata.
 // Read from the two documents alone, never from the API. Positions, elevations and times
 // of track points are R3; GPX 1.0 speed, course and private elements are R17.
-import { firstDifference } from "./gpx10";
+import { describe, firstDifference } from "./gpx10";
 import { parseTime } from "./gpx";
 
 const GPX10 = "http://www.topografix.com/GPX/1/0";
@@ -25,17 +25,6 @@ type Fields = Map<string, string[]>;
 
 const kids = (el: Element) => Array.from(el.children);
 const trimmed = (el: Element | undefined) => (el?.textContent ?? "").trim();
-
-/** An extension element with everything inside it: namespace, name, attributes, text, children. */
-function describe(el: Element): string {
-  const attributes = Array.from(el.attributes).filter(a => a.name !== "xmlns" && !a.name.startsWith("xmlns:"))
-    .map(a => `${a.namespaceURI ? `{${a.namespaceURI}}` : ""}${a.localName}=${JSON.stringify(a.value)}`).sort().join(",");
-  const content = Array.from(el.childNodes).map(node => {
-    if (node.nodeType === 1) return describe(node as Element);
-    return node.nodeType === 3 || node.nodeType === 4 ? (node.textContent ?? "").trim() : "";
-  }).join("");
-  return `{${el.namespaceURI ?? ""}}${el.localName}[${attributes}](${content})`;
-}
 
 /** A value as written, except that 1.10 and 1.1, or two spellings of one instant, are equal. */
 function normal(name: string, value: string): string {

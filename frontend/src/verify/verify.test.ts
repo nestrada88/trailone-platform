@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(20);
+    expect(FIXTURES.length).toBe(22);
   });
 
   for (const f of FIXTURES) {
@@ -147,6 +147,26 @@ describe("tampered output fails the check that guards it", () => {
       expect(failed(review(f, mutate(transform, "gpx10_fields")).checks)).toEqual(["R17"]);
     });
   }
+
+  const inPrivate = (d: Document, name: string) => d.getElementsByTagNameNS("urn:x", name)[0];
+  const nested: [string, (doc: Document) => void][] = [
+    ["attribute changed", d => inPrivate(d, "data").setAttributeNS("urn:x", "ns1:kind", "fuel")],
+    ["nested attribute changed", d => inPrivate(d, "flow").setAttribute("unit", "l/h")],
+    ["nested element renamed", d => {
+      const flow = inPrivate(d, "flow"), other = d.createElementNS("urn:x", "depth");
+      other.setAttribute("unit", "l/s"); other.textContent = "2"; flow.parentNode?.replaceChild(other, flow);
+    }],
+  ];
+  for (const [what, transform] of nested) {
+    it(`GPX 1.0 private element: ${what} → R17`, () => {
+      expect(failed(review(fixture("gpx10_private"), mutate(transform, "gpx10_private")).checks)).toEqual(["R17"]);
+    });
+  }
+
+  it("a waypoint name emptied in the output → R5", () => {
+    const output = mutate(d => { all(d, "wpt")[1].getElementsByTagNameNS("*", "name")[0].textContent = ""; }, "empty_elements");
+    expect(failed(review(fixture("empty_elements"), output).checks)).toEqual(["R5"]);
+  });
 
   // Everything the export must keep besides geometry (E1): each loss fails its check, and only that one.
   const TPX2 = "http://www.garmin.com/xmlschemas/TrackPointExtension/v2";
@@ -353,6 +373,20 @@ describe("GPX reading outliers", () => {
       Date.UTC(2026, 0, 1, 10, 0, 0, 250), Date.UTC(2026, 0, 1, 10, 0, 5), null,
       Date.UTC(2026, 0, 1, 10, 0, 3), Date.UTC(2026, 0, 1, 10, 0, 10),
     ]);
+  });
+
+  it("reads an empty element as no value", () => {
+    const { tracks, waypoints } = parseGpx(fixture("empty_elements").source);
+    const pts = tracks[0][0];
+    expect(pts.map(p => p.time)).toEqual([null, null, null, Date.UTC(2026, 0, 1, 8, 0, 3), null, null]);
+    expect(pts.map(p => p.ele)).toEqual([100, 101, null, 103, 104, 105]);
+    expect(waypoints.map(w => [w.ele, w.name, w.desc])).toEqual([[null, null, "No name"], [null, "No description", null]]);
+  });
+
+  it("does not take a private element for the GPX one of the same name", () => {
+    const { tracks, waypoints } = parseGpx(fixture("gpx10_private").source);
+    expect(tracks[0][0].map(p => [p.ele, p.time])).toEqual([100, 101, 102, 103, 104, 105].map(ele => [ele, null]));
+    expect(waypoints.map(w => w.name)).toEqual(["Spring"]);
   });
 
   it("rejects unreadable values and non-GPX documents", () => {

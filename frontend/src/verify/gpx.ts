@@ -1,5 +1,7 @@
-// Reads a GPX document (1.0 or 1.1) into plain numbers and text, namespace-agnostic.
-// Values are read as written; nothing is rounded.
+// Reads a GPX document (1.0 or 1.1) into plain numbers and text. Any GPX namespace is
+// accepted, but only elements in the document's own one count: GPX 1.0 allows private
+// elements anywhere, and <x:time> is not the point's time.
+// Values are read as written; nothing is rounded. An empty element has no value.
 import type { GeoPoint } from "./geo";
 
 export interface TrackPoint extends GeoPoint {
@@ -23,12 +25,11 @@ export interface ParsedGpx {
 export class GpxReadError extends Error {}
 
 function child(element: Element, name: string): Element | null {
-  for (const node of Array.from(element.children)) if (node.localName === name) return node;
-  return null;
+  return children(element, name)[0] ?? null;
 }
 
 function children(element: Element, name: string): Element[] {
-  return Array.from(element.children).filter(node => node.localName === name);
+  return Array.from(element.children).filter(node => node.localName === name && node.namespaceURI === element.namespaceURI);
 }
 
 function number(text: string | null | undefined, what: string): number {
@@ -48,17 +49,18 @@ export function parseTime(text: string): number {
 }
 
 function point(element: Element): GeoPoint {
-  const ele = child(element, "ele");
+  const ele = text(element, "ele");
   return {
     lat: number(element.getAttribute("lat"), "latitude"),
     lon: number(element.getAttribute("lon"), "longitude"),
-    ele: ele ? number(ele.textContent, "elevation") : null,
+    ele: ele === null ? null : number(ele, "elevation"),
   };
 }
 
+/** The text as written; null when the element is missing or blank. */
 function text(element: Element, name: string): string | null {
-  const node = child(element, name);
-  return node ? (node.textContent ?? "") : null;
+  const value = child(element, name)?.textContent ?? "";
+  return value.trim() ? value : null;
 }
 
 export function parseGpx(source: string): ParsedGpx {
