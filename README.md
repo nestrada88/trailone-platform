@@ -195,7 +195,7 @@ The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track
 | 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` sent to `/distance`); `detail` is a list with one entry per problem, not a message |
 | 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
 | 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception). If a reverse-geocoding setting is wrong, `detail` says that geocoding is unavailable and the API log has the reason |
-| 503 | The server is busy parsing other files |
+| 503 | The server is busy processing other files |
 
 ### Reverse geocoding (optional)
 
@@ -283,8 +283,8 @@ The output is always GPX 1.1. For GPX 1.0 input, what 1.1 has no element for is 
 Limits:
 
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
-- maximum track points: 200,000; a file with more is refused before it is fully parsed
-- at most 2 GPX files are parsed at once per API process (`TRAILONE_MAX_CONCURRENT_PARSES`); further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
+- maximum points: 200,000, counting track points, waypoints and route points together (`TRAILONE_MAX_POINTS`); a file with more is refused before it is fully parsed
+- at most 2 GPX files are processed at once per API process, from parsing to the finished output (`TRAILONE_MAX_CONCURRENT_PARSES`); a request with reverse geocoding gives its place back before the lookups, and `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` limits those; further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
 - maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
 The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it.
@@ -313,10 +313,10 @@ General settings:
 | `TRAILONE_LOG_LEVEL` | `INFO` | Log level |
 | `TRAILONE_MAX_UPLOAD_SIZE_BYTES` | `20971520` | GPX file limit (20 MiB); see [Input requirements](#input-requirements) before raising it |
 | `TRAILONE_MAX_REQUEST_BODY_BYTES` | `22020096` | Whole request body (21 MiB); keep equal to nginx `client_max_body_size` |
-| `TRAILONE_MAX_POINTS` | `200000` | Track points per file |
+| `TRAILONE_MAX_POINTS` | `200000` | Track points, waypoints and route points per file, together |
 | `TRAILONE_MAX_GENERATED_WAYPOINTS` | `5000` | Waypoints generated per request |
-| `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files parsed at once per process |
-| `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Wait for a free parse before HTTP 503 |
+| `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files processed at once per process |
+| `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Wait for a free place before HTTP 503 |
 
 Reverse geocoding settings:
 

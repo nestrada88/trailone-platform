@@ -13,12 +13,13 @@ class Settings(BaseSettings):
     # Whole request body, refused with 413 before it is read. Leaves 1 MiB for
     # multipart encoding; keep equal to client_max_body_size in frontend/nginx.conf.
     max_request_body_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
+    # Track points, waypoints and route points together.
     max_points: int = Field(default=200_000)
     # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
     max_generated_waypoints: int = Field(default=5000, ge=5)
-    # GPX parses running at once per process (a 200,000-point file needs about
-    # 240 MB while parsing); further requests wait up to parse_wait_timeout_s,
-    # then get 503.
+    # GPX files processed at once per process, from parsing to export (a 200,000-point
+    # file needs about 700 MB at its peak); further requests wait up to
+    # parse_wait_timeout_s, then get 503.
     max_concurrent_parses: int = Field(default=2, ge=1)
     parse_wait_timeout_s: float = Field(default=30, gt=0)
 

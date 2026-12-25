@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.exceptions import GPXProcessingError
 from app.main import app
 from app.services import gpx_processing
-from app.services.gpx_processing import count_track_points
+from app.services.gpx_processing import count_points
 from fastapi.testclient import TestClient
 
 NS = 'http://www.topografix.com/GPX/1/1'
@@ -23,28 +23,35 @@ def gpx(points: int, extra: str = '') -> bytes:
 
 
 def test_count_is_exact_and_namespace_aware():
-    assert count_track_points(gpx(5), 100) == 5
+    assert count_points(gpx(5), 100) == 5
     # Comments, CDATA and other elements named like trkpt are not track points.
-    assert count_track_points(gpx(5, '<!-- <trkpt lat="1" lon="1"/> --><desc><![CDATA[<trkpt/>]]></desc>'), 100) == 5
+    assert count_points(gpx(5, '<!-- <trkpt lat="1" lon="1"/> --><desc><![CDATA[<trkpt/>]]></desc>'), 100) == 5
     prefixed = (
         f'<g:gpx version="1.1" creator="t" xmlns:g="{NS}"><g:trk><g:trkseg>'
         '<g:trkpt lat="1" lon="1"/><g:trkpt lat="1.1" lon="1"/></g:trkseg></g:trk></g:gpx>'
     ).encode()
-    assert count_track_points(prefixed, 100) == 2
+    assert count_points(prefixed, 100) == 2
     gpx10 = b'<gpx version="1.0" xmlns="http://www.topografix.com/GPX/1/0"><trk><trkseg><trkpt lat="1" lon="1"/></trkseg></trk></gpx>'
-    assert count_track_points(gpx10, 100) == 1
-    assert count_track_points(b'<gpx><trk><trkseg><trkpt lat="1" lon="1"/></trkseg></trk></gpx>', 100) == 1
+    assert count_points(gpx10, 100) == 1
+    assert count_points(b'<gpx><trk><trkseg><trkpt lat="1" lon="1"/></trkseg></trk></gpx>', 100) == 1
 
 
 def test_count_stops_at_the_limit():
     with pytest.raises(GPXProcessingError, match='more than 10 points. Maximum allowed is 10.'):
-        count_track_points(gpx(11), 10)
-    assert count_track_points(gpx(10), 10) == 10
+        count_points(gpx(11), 10)
+    assert count_points(gpx(10), 10) == 10
 
 
 def test_malformed_xml_is_a_parse_error():
     with pytest.raises(GPXProcessingError, match='^Unable to parse GPX payload'):
-        count_track_points(b'<gpx><trk', 10)
+        count_points(b'<gpx><trk', 10)
+
+
+def test_waypoints_and_route_points_count_too():
+    extra = '<wpt lat="1" lon="1"/><rte><rtept lat="1" lon="1"/><rtept lat="2" lon="1"/></rte>'
+    assert count_points(gpx(5, extra), 100) == 8
+    with pytest.raises(GPXProcessingError, match='more than 7 points'):
+        count_points(gpx(5, extra), 7)
 
 
 @pytest.mark.parametrize('path', ['/v1/gpx/analyze', '/v1/gpx/elevation', '/v1/gpx/generate-waypoints'])
