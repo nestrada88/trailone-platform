@@ -1,4 +1,4 @@
-"""F2: /distance refuses fields it does not know, and the API documentation describes the
+"""F2: /distance and /generate-waypoints refuse fields they do not know, and the API documentation describes the
 responses the endpoints really give."""
 
 from __future__ import annotations
@@ -40,6 +40,35 @@ def test_distance_refuses_unknown_fields(location, field):
     [problem] = response.json()['detail']
     assert problem['loc'] == ['body', *([location] if location else []), field]
     assert problem['type'] == 'extra_forbidden'
+
+
+@pytest.mark.parametrize('headers', [None, {'Accept': 'application/x-ndjson'}], ids=['plain', 'stream'])
+def test_generate_refuses_unknown_fields(headers):
+    every_field = {'distance_method': 'haversine', 'reverse_geocode': 'false'}
+    assert post('generate-waypoints', headers=headers, **every_field).status_code == 200
+    response = post('generate-waypoints', headers=headers, distance_metod='haversine', Step_size='2')
+    assert response.status_code == 422
+    assert response.json()['detail'] == [
+        {'type': 'extra_forbidden', 'loc': ['body', name], 'msg': 'Extra inputs are not permitted', 'input': value}
+        for name, value in (('distance_metod', 'haversine'), ('Step_size', '2'))
+    ]
+
+
+def test_generate_names_a_misspelled_required_field_and_an_extra_file():
+    response = TestClient(app).post(
+        '/v1/gpx/generate-waypoints',
+        files={'file': ('t.gpx', GPX), 'file2': ('u.gpx', GPX)},
+        data={'trail_prefx': 'ABC', 'step_size': '1'},
+    )
+    assert response.status_code == 422
+    assert {problem['loc'][-1] for problem in response.json()['detail']} == {'trail_prefx', 'file2'}
+    assert 'trkpt' not in response.text
+
+
+def test_generate_still_reports_missing_fields():
+    response = TestClient(app).post('/v1/gpx/generate-waypoints')
+    assert response.status_code == 422
+    assert {problem['loc'][-1] for problem in response.json()['detail']} == {'file', 'trail_prefix', 'step_size'}
 
 
 def test_documented_statuses():

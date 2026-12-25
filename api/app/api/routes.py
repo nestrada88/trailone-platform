@@ -13,6 +13,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 import gpxpy.gpx
@@ -373,7 +374,31 @@ def progress_stream(
     return events()
 
 
-@router.post('/generate-waypoints', response_class=GPXResponse, responses=_GENERATE_RESPONSES)
+async def refuse_unknown_fields(request: Request) -> None:
+    """422 for a form field the endpoint does not declare.
+
+    FastAPI ignores it, so a misspelled 'distance_metod' would silently leave the default.
+    """
+    known = {field.alias for field in request.scope['route'].dependant.body_params}
+    unknown = [(name, value) for name, value in (await request.form()).multi_items() if name not in known]
+    if unknown:
+        raise RequestValidationError([
+            {
+                'type': 'extra_forbidden',
+                'loc': ('body', name),
+                'msg': 'Extra inputs are not permitted',
+                'input': value if isinstance(value, str) else None,  # not the content of a file
+            }
+            for name, value in unknown
+        ])
+
+
+@router.post(
+    '/generate-waypoints',
+    response_class=GPXResponse,
+    responses=_GENERATE_RESPONSES,
+    dependencies=[Depends(refuse_unknown_fields)],
+)
 async def generate_waypoints_endpoint(
     request: Request,
     *,
