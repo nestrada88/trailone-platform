@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Optional
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.services.gpx_processing import MAX_ELEVATION_M, MIN_ELEVATION_M
 
@@ -22,6 +22,9 @@ PlainFloat = Annotated[float, _PLAIN]
 
 
 class PointPayload(BaseModel):
+    # A misspelled optional field ('elev') would otherwise change the result unnoticed.
+    model_config = ConfigDict(extra='forbid')
+
     latitude: PlainFloat = Field(..., ge=-90, le=90)
     longitude: PlainFloat = Field(..., ge=-180, le=180)
     # The same range as the track points of a file.
@@ -29,6 +32,8 @@ class PointPayload(BaseModel):
 
 
 class DistanceRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
     point1: PointPayload
     point2: PointPayload
     distance_method: DistanceMethod = Field(default='auto')
@@ -79,7 +84,6 @@ class AnalyzeResponse(BaseModel):
     tracks: int
     segments: int
     total_points: int
-    waypoints_generated: Optional[int] = None
     elevation_statistics: ElevationStatistics | None = None  # None: no elevation data
     points_with_elevation: int
     source_waypoints: int

@@ -37,6 +37,61 @@ from app.services.reverse_geocoding import (
 
 router = APIRouter(prefix='/v1/gpx', tags=['gpx'])
 
+
+class GPXResponse(Response):
+    media_type = 'application/gpx+xml'
+
+
+# Every error except 422, whose detail is a list with one entry per problem.
+_ERROR_BODY = {'type': 'object', 'properties': {'detail': {'type': 'string'}}, 'required': ['detail']}
+
+
+def _error(description: str, *, retry_after: bool = False) -> dict:
+    # Not 'model': FastAPI would document it with the media type of the endpoint's file.
+    response: dict = {'description': description, 'content': {'application/json': {'schema': _ERROR_BODY}}}
+    if retry_after:
+        response['headers'] = {
+            'Retry-After': {'description': 'Seconds to wait before trying again', 'schema': {'type': 'integer'}}
+        }
+    return response
+
+
+# For the API documentation: what each endpoint answers besides 200 and 422.
+_BODY_ERRORS = {
+    413: _error('The request body is over the limit'),
+    500: _error('Server fault; the API log has the details'),
+}
+_FILE_ERRORS = {
+    400: _error('The file or a parameter value is not accepted'),
+    **_BODY_ERRORS,
+    503: _error('The server is busy processing other files', retry_after=True),
+}
+
+
+def _header(description: str, schema_type: str) -> dict:
+    return {'description': description, 'schema': {'type': schema_type}}
+
+
+_GENERATE_RESPONSES = {
+    200: {
+        'description': 'The GPX 1.1 file; or, with `Accept: application/x-ndjson`, one JSON object '
+        'per line: `start`, one `progress` per place-name lookup, then `result` or `error`.',
+        'content': {'application/x-ndjson': {'schema': {'type': 'string'}}},
+        'headers': {
+            'Content-Disposition': _header('Download name', 'string'),
+            'X-Waypoints-Generated': _header('Waypoints added', 'integer'),
+            'X-Total-Distance-M': _header('Track distance the markers were placed on, in metres', 'number'),
+            'X-Distance-Method': _header('`geodesic` or `haversine`', 'string'),
+            'X-Reverse-Geocoding': _header('`on` or `off`', 'string'),
+            'X-Geocoded-Resolved': _header('Place names added; only with reverse geocoding', 'integer'),
+            'X-Geocoded-Unresolved': _header('Lookups without a place name; only with reverse geocoding', 'integer'),
+            'X-Geocoded-Skipped': _header('Waypoints not looked up; only with reverse geocoding', 'integer'),
+        },
+    },
+    **_FILE_ERRORS,
+    429: _error('A reverse-geocoding request is already running', retry_after=True),
+}
+
 _LOGGER = logging.getLogger(__name__)
 
 _geocoder_lock = threading.Lock()
@@ -198,7 +253,7 @@ async def _analysis_response(content: bytes, filename: str, settings: Settings) 
     )
 
 
-@router.post('/analyze', response_model=AnalyzeResponse)
+@router.post('/analyze', response_model=AnalyzeResponse, responses=_FILE_ERRORS)
 async def analyze_endpoint(
     file: UploadFile = File(...),
     settings: Settings = Depends(get_settings),
@@ -210,6 +265,7 @@ async def analyze_endpoint(
 @router.post(
     '/elevation',
     response_model=AnalyzeResponse,
+    responses=_FILE_ERRORS,
     deprecated=True,
     description='Deprecated: identical to /analyze. Use /v1/gpx/analyze; this path will be removed '
     'in a future major version.',
@@ -317,7 +373,7 @@ def progress_stream(
     return events()
 
 
-@router.post('/generate-waypoints')
+@router.post('/generate-waypoints', response_class=GPXResponse, responses=_GENERATE_RESPONSES)
 async def generate_waypoints_endpoint(
     request: Request,
     *,
@@ -431,10 +487,10 @@ async def generate_waypoints_endpoint(
         headers['X-Geocoded-Resolved'] = str(summary.resolved)
         headers['X-Geocoded-Unresolved'] = str(summary.unresolved)
         headers['X-Geocoded-Skipped'] = str(summary.skipped)
-    return Response(content=gpx_bytes, media_type='application/gpx+xml', headers=headers)
+    return GPXResponse(content=gpx_bytes, headers=headers)
 
 
-@router.post('/distance', response_model=DistanceResponse)
+@router.post('/distance', response_model=DistanceResponse, responses=_BODY_ERRORS)
 async def distance_endpoint(payload: DistanceRequest) -> DistanceResponse:
     point1 = gpxpy.gpx.GPXTrackPoint(
         latitude=payload.point1.latitude,
