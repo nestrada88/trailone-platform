@@ -16,6 +16,7 @@ from xml.parsers import expat
 
 import gpxpy
 import gpxpy.gpx
+import gpxpy.gpxfield
 import gpxpy.parser
 from geographiclib.geodesic import Geodesic
 from geopy.distance import geodesic
@@ -33,6 +34,33 @@ AUTO_METHOD_THRESHOLD = 50_000
 
 MIN_ELEVATION_M = -1000
 MAX_ELEVATION_M = 9000
+
+
+class _PlainNumber:
+    """A gpxpy number converter that refuses what only Python reads as a number.
+
+    float() and int() accept digit separators ('1_0' is 10) and the digits of every
+    script; GPX numbers are ASCII digits, so such a value is an error in the file.
+    """
+
+    def __init__(self, converter) -> None:
+        self._converter = converter
+        self.to_string = converter.to_string
+
+    def from_string(self, string: str) -> float | int:
+        text = string.strip()
+        if '_' in text or not text.isascii():
+            raise ValueError(f'not a number: {text!r}')
+        return self._converter.from_string(text)
+
+
+for _numbered_class in (
+    gpxpy.gpx.GPXWaypoint, gpxpy.gpx.GPXRoutePoint, gpxpy.gpx.GPXTrackPoint,
+    gpxpy.gpx.GPXRoute, gpxpy.gpx.GPXTrack,
+):
+    for _field in (*_numbered_class.gpx_10_fields, *_numbered_class.gpx_11_fields):
+        if getattr(_field, 'type_converter', None) in (gpxpy.gpxfield.FLOAT_TYPE, gpxpy.gpxfield.INT_TYPE):
+            _field.type_converter = _PlainNumber(_field.type_converter)
 
 
 def require_gpx_extension(filename: str | None) -> None:

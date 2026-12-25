@@ -8,6 +8,7 @@ import re
 import threading
 from collections.abc import AsyncIterator
 import unicodedata
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -17,7 +18,7 @@ import gpxpy.gpx
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import GPXProcessingError
-from app.models.schemas import AnalyzeResponse, DistanceRequest, DistanceResponse
+from app.models.schemas import AnalyzeResponse, DistanceRequest, DistanceResponse, PlainFloat
 from app.services.gpx_processing import (
     analyze_gpx,
     describe_source,
@@ -311,9 +312,10 @@ def progress_stream(
 @router.post('/generate-waypoints')
 async def generate_waypoints_endpoint(
     request: Request,
+    *,
     file: UploadFile = File(...),
     trail_prefix: str = Form(...),
-    step_size: float = Form(...),
+    step_size: Annotated[PlainFloat, Form()],  # as a default, Form(...) drops the validator
     distance_method: str = Form('auto'),
     reverse_geocode: bool = Form(False),
     settings: Settings = Depends(get_settings),
