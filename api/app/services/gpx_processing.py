@@ -98,25 +98,27 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
 
 
 _COUNT_CHUNK_BYTES = 1024 * 1024
+_POINT_TAGS = frozenset(('trkpt', 'wpt', 'rtept'))
 
 
 class _TooManyPoints(Exception):
     pass
 
 
-def count_track_points(content: bytes, max_points: int) -> int:
-    """Count <trkpt> elements with a streaming expat pass, before the full parse.
+def count_points(content: bytes, max_points: int) -> int:
+    """Count track points, waypoints and route points with a streaming expat pass,
+    before the full parse.
 
     The full gpxpy parse holds every point in memory (about 35x the file size for
     minimal points), and the point limit can only be checked after it. This pass
-    keeps memory constant, counts only real trkpt elements in any namespace or
+    keeps memory constant, counts only real elements in any namespace or
     prefix (not text in comments or CDATA), and stops as soon as the limit is passed.
     """
     count = 0
 
     def start(name, _attributes):
         nonlocal count
-        if name == 'trkpt' or name.endswith(' trkpt'):
+        if name.rpartition(' ')[2] in _POINT_TAGS:
             count += 1
             if count > max_points:
                 raise _TooManyPoints
@@ -1255,7 +1257,7 @@ def build_enriched_gpx_bytes(original_gpx, waypoints) -> bytes:
 
 def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
     require_gpx_extension(filename)
-    count_track_points(content, max_points)  # refuse oversized files before the full parse
+    count_points(content, max_points)  # refuse oversized files before the full parse
     gpx = parse_gpx_bytes(content)
     parsed = parse_gpx_file(gpx, strict=True, max_points=max_points)
     elevation_stats = compute_elevation_statistics(parsed['points'], parsed['segment_points'])

@@ -6,7 +6,8 @@ import json
 import logging
 import re
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 import unicodedata
 from urllib.parse import quote
 
@@ -45,7 +46,7 @@ PARSE_BUSY_RETRY_AFTER_S = 10
 
 
 def get_parse_slots(settings: Settings) -> threading.BoundedSemaphore:
-    """Process-wide limit on GPX parses running at once (memory-bound work)."""
+    """Process-wide limit on GPX files processed at once (memory-bound work)."""
     global _parse_slots
     with _geocoder_lock:
         if _parse_slots is None:
@@ -53,13 +54,8 @@ def get_parse_slots(settings: Settings) -> threading.BoundedSemaphore:
         return _parse_slots
 
 
-def analyze_bounded(
-    content: bytes, filename: str, settings: Settings, *, with_report: bool = False
-) -> dict:
-    """analyze_gpx under the parse limit; runs in the thread pool.
-
-    ``with_report`` adds the source description and distances shown before generation.
-    """
+def acquire_parse_slot(settings: Settings) -> threading.BoundedSemaphore:
+    """Wait for a slot, or answer 503; blocks, so call it from the thread pool."""
     slots = get_parse_slots(settings)
     if not slots.acquire(timeout=settings.parse_wait_timeout_s):
         raise HTTPException(
@@ -67,14 +63,27 @@ def analyze_bounded(
             detail='The server is busy processing other GPX files. Try again shortly.',
             headers={'Retry-After': str(PARSE_BUSY_RETRY_AFTER_S)},
         )
+    return slots
+
+
+@contextmanager
+def parse_slot(settings: Settings) -> Iterator[None]:
+    slots = acquire_parse_slot(settings)
     try:
-        analysis = analyze_gpx(content, filename, settings.max_points)
-        if with_report:
-            analysis['source'] = describe_source(analysis['gpx'], analysis['parsed'])
-            analysis['distance'] = measure_for_analysis(analysis['parsed'])
-        return analysis
+        yield
     finally:
         slots.release()
+
+
+def analyze_with_report(content: bytes, filename: str, settings: Settings) -> dict:
+    """analyze_gpx, the source description and the distances shown before generation."""
+    with parse_slot(settings):
+        analysis = analyze_gpx(content, filename, settings.max_points)
+        analysis['source'] = describe_source(analysis['gpx'], analysis['parsed'])
+        analysis['distance'] = measure_for_analysis(analysis['parsed'])
+        return analysis
+
+
 GEOCODE_BUSY_RETRY_AFTER_S = 30
 
 
@@ -170,9 +179,7 @@ async def ready(settings: Settings = Depends(get_settings)) -> dict:
 
 async def _analysis_response(content: bytes, filename: str, settings: Settings) -> AnalyzeResponse:
     # Parsing and distances are CPU-bound: run them in the thread pool.
-    analysis = await run_in_threadpool(
-        lambda: analyze_bounded(content, filename, settings, with_report=True)
-    )
+    analysis = await run_in_threadpool(analyze_with_report, content, filename, settings)
     parsed = analysis['parsed']
     return AnalyzeResponse(
         tracks=parsed['tracks'],
@@ -237,9 +244,10 @@ def progress_stream(
     Events: ``start`` (planned lookups), one ``progress`` per lookup, then ``result``
     (the GPX and counts) or ``error``. The work runs in a dedicated thread, started
     here and not on first iteration, so it always runs to the end and always
-    releases the geocoding slot, even if the response body is never read. The
-    thread feeds the event loop in order. When the client disconnects, Starlette
-    closes the returned iterator, which makes the thread stop before its next lookup.
+    releases ``slots`` (the geocoding slot, or the parse slot without geocoding), even
+    if the response body is never read. The thread feeds the event loop in order. When
+    the client disconnects, Starlette closes the returned iterator, which makes the
+    thread stop before its next lookup.
     Must be called from the event loop.
     """
     loop = asyncio.get_running_loop()
@@ -334,9 +342,13 @@ async def generate_waypoints_endpoint(
 
     report: dict = {}  # total distance and method, filled by generate_waypoints
 
+    # Without geocoding, the parse slot is held from parsing to the end of the export,
+    # because both need memory. With geocoding it is given back before the lookups, which
+    # take minutes; the geocoding slot then bounds how many such requests reach the export.
+
     def prepare():
         # Blocking work (parsing, distances) runs off the event loop.
-        analysis = analyze_bounded(content, filename, settings)
+        analysis = analyze_gpx(content, filename, settings.max_points)
         gpx = analysis['gpx']
         parsed = analysis['parsed']
         validate_request_inputs(gpx, filename, trail_prefix, step_size)
@@ -351,9 +363,7 @@ async def generate_waypoints_endpoint(
         )
         return gpx, waypoints
 
-    def geocode(waypoints) -> GeocodingSummary | None:
-        if geocoder is None:
-            return None
+    def geocode(waypoints) -> GeocodingSummary:
         return apply_reverse_geocoding(
             waypoints,
             geocoder,
@@ -364,16 +374,26 @@ async def generate_waypoints_endpoint(
     if NDJSON in request.headers.get('accept', '').lower():
         # Streaming mode: errors in parsing, validation or generation are still
         # ordinary HTTP errors; only the lookup and output phase streams.
+        held = slots
+
+        def prepare_stream():
+            nonlocal held
+            if geocoder is not None:
+                with parse_slot(settings):
+                    return prepare()
+            held = acquire_parse_slot(settings)
+            return prepare()
+
         try:
-            gpx, waypoints = await run_in_threadpool(prepare)
+            gpx, waypoints = await run_in_threadpool(prepare_stream)
         except BaseException:
-            if slots is not None:
-                slots.release()
+            if held is not None:
+                held.release()
             raise
         real_name, _ = _download_names(file.filename, step_size)
         return StreamingResponse(
             progress_stream(
-                gpx, waypoints, geocoder, slots,
+                gpx, waypoints, geocoder, held,
                 max_waypoints=settings.reverse_geocode_max_waypoints,
                 time_budget_s=settings.reverse_geocode_time_budget_s,
                 filename=real_name,
@@ -384,7 +404,12 @@ async def generate_waypoints_endpoint(
         )
 
     def process() -> tuple[bytes, int, GeocodingSummary | None]:
-        gpx, waypoints = prepare()
+        if geocoder is None:
+            with parse_slot(settings):
+                gpx, waypoints = prepare()
+                return build_enriched_gpx_bytes(gpx, waypoints), len(waypoints), None
+        with parse_slot(settings):
+            gpx, waypoints = prepare()
         summary = geocode(waypoints)
         return build_enriched_gpx_bytes(gpx, waypoints), len(waypoints), summary
 
