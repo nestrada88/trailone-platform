@@ -19,9 +19,11 @@ Differences from the references, each closing a gap found in them:
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import math
+import re
 import threading
 import time
 import urllib.error
@@ -36,6 +38,8 @@ _LOGGER = logging.getLogger(__name__)
 PUBLIC_NOMINATIM_HOST = 'nominatim.openstreetmap.org'
 PUBLIC_NOMINATIM_MIN_INTERVAL_S = 1.0
 MAX_RESPONSE_BYTES = 64 * 1024
+# Characters XML 1.0 cannot hold; one in a place name would make the export fail.
+_NOT_XML = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
 DESCRIPTION_SEPARATOR = ' \u2014 '
 
 # (url, headers, timeout_s, max_bytes) -> (http_status, body)
@@ -194,13 +198,15 @@ class NominatimReverseGeocoder:
             raise GeocodingResponseError('Response exceeds the size limit.')
         try:
             data = json.loads(body.decode('utf-8'))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:  # not UTF-8, not JSON, or nested too deeply
             raise GeocodingResponseError(f'Response is not valid JSON: {exc}') from exc
         if not isinstance(data, dict):
             raise GeocodingResponseError('Response must be a JSON object.')
         display_name = data.get('display_name')
         if not isinstance(display_name, str):
             return ''
+        if _NOT_XML.search(display_name):
+            raise GeocodingResponseError('Place name has characters that XML cannot hold.')
         return display_name.strip()
 
     def reverse(self, latitude: float, longitude: float) -> Optional[str]:
@@ -224,7 +230,7 @@ class NominatimReverseGeocoder:
             except GeocodingResponseError as exc:
                 _LOGGER.warning('Reverse geocoding: unusable response: %s', exc)
                 return None
-            except (_RetryableHTTPStatus, urllib.error.URLError, OSError) as exc:
+            except (_RetryableHTTPStatus, http.client.HTTPException, OSError) as exc:
                 if attempt >= self.max_attempts:
                     _LOGGER.warning(
                         'Reverse geocoding failed after %d attempts: %s',

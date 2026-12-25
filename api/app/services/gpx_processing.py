@@ -16,6 +16,7 @@ from xml.parsers import expat
 
 import gpxpy
 import gpxpy.gpx
+import gpxpy.gpxfield
 import gpxpy.parser
 from geographiclib.geodesic import Geodesic
 from geopy.distance import geodesic
@@ -26,6 +27,33 @@ from geopy.distance import geodesic
 gpxpy.parser.mod_etree = ET
 
 from app.core.exceptions import GPXProcessingError
+
+
+class _PointTime(gpxpy.gpxfield.TimeConverter):
+    """Refuse a point time that cannot be read, where gpxpy drops it without a word.
+
+    Surrounding whitespace is allowed (xsd:dateTime collapses it). A time whose UTC value
+    is outside the years 1 to 9999 is refused too: it cannot be reported or compared.
+    An empty <time> holds nothing to lose and stays "no time".
+    """
+
+    def from_string(self, string: str) -> datetime | None:
+        text = string.strip()
+        if not text:
+            return None
+        try:
+            value = gpxpy.gpxfield.parse_time(text)
+            _utc_iso(value)
+        except Exception as exc:  # gpxpy and datetime raise several types
+            raise ValueError('expected a date and time such as 2026-01-31T08:30:00Z') from exc
+        return value
+
+
+# Only the points' fields: the metadata time is replaced on export, so it is not checked.
+for _point_class in (gpxpy.gpx.GPXWaypoint, gpxpy.gpx.GPXRoutePoint, gpxpy.gpx.GPXTrackPoint):
+    for _field in (*_point_class.gpx_10_fields, *_point_class.gpx_11_fields):
+        if getattr(_field, 'type_converter', None) is gpxpy.gpxfield.TIME_TYPE:
+            _field.type_converter = _PointTime()
 
 EARTH_RADIUS_M = 6_371_000
 AUTO_METHOD_THRESHOLD = 50_000
