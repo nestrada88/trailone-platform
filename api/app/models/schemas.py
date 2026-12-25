@@ -1,24 +1,38 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Literal, Optional
+from pydantic import BaseModel, BeforeValidator, Field
+
+from app.services.gpx_processing import MAX_ELEVATION_M, MIN_ELEVATION_M
 
 
 DistanceMethod = Literal['auto', 'geodesic', 'haversine']
 
 
+def _refuse_digit_separators(value: Any) -> Any:
+    if isinstance(value, str) and '_' in value:
+        raise ValueError("a number cannot contain '_'")
+    return value
+
+
+# Text sent for a number, as every form field is: pydantic reads '1_0' as 10.
+_PLAIN = BeforeValidator(_refuse_digit_separators)
+PlainFloat = Annotated[float, _PLAIN]
+
+
 class PointPayload(BaseModel):
-    latitude: float = Field(..., ge=-90, le=90)
-    longitude: float = Field(..., ge=-180, le=180)
-    elevation: Optional[float] = Field(default=None, allow_inf_nan=False)
+    latitude: PlainFloat = Field(..., ge=-90, le=90)
+    longitude: PlainFloat = Field(..., ge=-180, le=180)
+    # The same range as the track points of a file.
+    elevation: Optional[Annotated[float, Field(ge=MIN_ELEVATION_M, le=MAX_ELEVATION_M), _PLAIN]] = None
 
 
 class DistanceRequest(BaseModel):
     point1: PointPayload
     point2: PointPayload
     distance_method: DistanceMethod = Field(default='auto')
-    dataset_size: Optional[int] = Field(default=None, ge=2)
+    dataset_size: Optional[Annotated[int, Field(ge=2), _PLAIN]] = None
 
 
 class ElevationStatistics(BaseModel):
