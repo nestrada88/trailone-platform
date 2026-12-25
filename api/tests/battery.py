@@ -239,3 +239,36 @@ def case_rich() -> bytes:
 
 
 CASES['rich'] = case_rich
+
+
+def case_empty_elements() -> bytes:
+    """Empty <time>, <ele>, <name> and <desc>: valid files have them, and they hold no value."""
+    points = meridian(6)
+    points[1] = points[1].replace('</trkpt>', '<time></time></trkpt>')
+    points[2] = '<trkpt lat="12.002" lon="-86.0"><ele/><time/></trkpt>'
+    points[3] = points[3].replace('</trkpt>', '<time>2026-01-01T08:00:03Z</time></trkpt>')
+    waypoints = (
+        '<wpt lat="12.001" lon="-86.0"><ele></ele><time/><name></name><desc>No name</desc></wpt>'
+        '<wpt lat="12.002" lon="-86.0"><name>No description</name><desc/></wpt>'
+    )
+    return gpx([[points]], waypoints=waypoints)
+
+
+CASES['empty_elements'] = case_empty_elements
+
+
+def case_gpx10_private() -> bytes:
+    """GPX 1.0 private elements named like GPX ones, nested, and with a prefixed attribute."""
+    private = '<ns1:ele>5</ns1:ele><ns1:time>noon</ns1:time>'
+    points = [point.replace('<ele>', f'{private}<ele>') for point in meridian(6)]
+    waypoints = (
+        '<ns1:wpt lat="1" lon="2"/>'
+        '<wpt lat="12.001" lon="-86.0"><ns1:name>Private</ns1:name><name>Spring</name>'
+        '<ns1:data ns1:kind="water"><ns1:flow unit="l/s">2</ns1:flow></ns1:data></wpt>'
+    )
+    # ElementTree reserves prefixes such as ns1, so the export renames this one.
+    source = gpx([[points]], waypoints=waypoints, version='1.0')
+    return source.replace(b'<gpx ', b'<gpx xmlns:ns1="urn:x" ', 1)
+
+
+CASES['gpx10_private'] = case_gpx10_private

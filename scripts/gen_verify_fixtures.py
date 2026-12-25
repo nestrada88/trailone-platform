@@ -43,6 +43,8 @@ RUNS = [
     ('times', '0.1', 'auto'),
     ('gpx10', '0.4', 'auto'),
     ('gpx10_fields', '0.1', 'auto'),
+    ('gpx10_private', '0.1', 'auto'),
+    ('empty_elements', '0.1', 'auto'),
     ('rich', '0.05', 'auto'),
     ('source_waypoints', '0.25', 'auto'),
     ('shorter_than_step', '5', 'auto'),

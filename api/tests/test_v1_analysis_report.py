@@ -41,14 +41,15 @@ def generate(content: bytes, step: str, method: str = 'auto', prefix: str = 'BAT
 
 def source_segments(content: bytes) -> list[list[tuple]]:
     root = ET.fromstring(content)
+    ns = root.tag[:-len('gpx')]  # private elements may have the same local names
     segments = []
     for seg in root.iter():
-        if seg.tag.endswith('trkseg'):
+        if seg.tag == f'{ns}trkseg':
             pts = []
             for p in seg:
-                if not p.tag.endswith('trkpt'):
+                if p.tag != f'{ns}trkpt':
                     continue
-                ele = next((c.text for c in p if c.tag.endswith('ele')), None)
+                ele = next((c.text for c in p if c.tag == f'{ns}ele'), None)
                 pts.append((float(p.get('lat')), float(p.get('lon')), None if ele is None else float(ele)))
             if pts:
                 segments.append(pts)
@@ -108,7 +109,8 @@ def test_source_facts_match_the_file(name):
         'min_latitude': min(p[0] for p in pts), 'min_longitude': min(p[1] for p in pts),
         'max_latitude': max(p[0] for p in pts), 'max_longitude': max(p[1] for p in pts),
     }
-    assert report['source_waypoints'] == len([e for e in ET.fromstring(content) if e.tag.endswith('wpt')])
+    root = ET.fromstring(content)
+    assert report['source_waypoints'] == len(root.findall(root.tag[:-len('gpx')] + 'wpt'))
     if report['points_with_elevation'] == 0:
         assert report['elevation_statistics'] is None
 
