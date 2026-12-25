@@ -216,7 +216,7 @@ curl -X POST \
 Behaviour:
 
 - One request per distinct waypoint coordinate when the lookup succeeds (a failed one is repeated, with its retries, for each waypoint at that coordinate), at least 1 second apart (the public `nominatim.openstreetmap.org` server is never queried faster than 1 request per second, whatever the configuration). The limit is shared by all requests in one API process.
-- Network errors, broken HTTP replies, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required (another address makes a geocoding request fail with HTTP 500), redirects are refused, and responses over 64 KiB, unreadable JSON and place names with characters that XML cannot hold are rejected.
+- Network errors, broken HTTP replies, replies not complete within `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S`, HTTP 429 and HTTP 5xx are retried up to 3 attempts (1 s, 2 s backoff); other HTTP errors are not retried. HTTPS is required (another address makes a geocoding request fail with HTTP 500), redirects are refused, and responses over 64 KiB, unreadable JSON and place names with characters that XML cannot hold are rejected.
 - A failed lookup is logged with its reason, never with the coordinates.
 - Successful answers are cached in memory (LRU); failures are not cached.
 - A waypoint whose place cannot be resolved keeps its original description; geocoding failures never fail the request.
@@ -288,6 +288,7 @@ Limits:
 
 - maximum GPX file size: **20.0 MiB** (20,971,520 bytes), the same through the web interface (port 81) and the API (port 8000); a larger file is rejected with HTTP 400 and a message naming the limit
 - maximum points: 200,000, counting track points, waypoints and route points together (`TRAILONE_MAX_POINTS`); a file with more is refused before it is fully parsed
+- maximum XML elements of every kind: 1,000,000 (`TRAILONE_MAX_ELEMENTS`), checked in the same way; a 20 MiB recording with heart rate, cadence and temperature on every point has about 650,000
 - at most 2 GPX files are processed at once per API process, from parsing to the finished output (`TRAILONE_MAX_CONCURRENT_PARSES`); a request with reverse geocoding gives its place back before the lookups, and `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` limits those; further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
 - maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
 
@@ -318,6 +319,7 @@ General settings:
 | `TRAILONE_MAX_UPLOAD_SIZE_BYTES` | `20971520` | GPX file limit (20 MiB); see [Input requirements](#input-requirements) before raising it |
 | `TRAILONE_MAX_REQUEST_BODY_BYTES` | `22020096` | Whole request body (21 MiB); keep equal to nginx `client_max_body_size` |
 | `TRAILONE_MAX_POINTS` | `200000` | Track points, waypoints and route points per file, together |
+| `TRAILONE_MAX_ELEMENTS` | `1000000` | XML elements of every kind per file |
 | `TRAILONE_MAX_GENERATED_WAYPOINTS` | `5000` | Waypoints generated per request |
 | `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files processed at once per process |
 | `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Wait for a free place before HTTP 503 |
@@ -329,7 +331,7 @@ Reverse geocoding settings:
 | `TRAILONE_REVERSE_GEOCODE_URL` | `https://nominatim.openstreetmap.org/reverse` | Nominatim `/reverse` endpoint (HTTPS only) |
 | `TRAILONE_REVERSE_GEOCODE_USER_AGENT` | `TrailOne-GPX-Platform/1.0 (+https://github.com/nestrada88/trailone-platform)` | Identifying User-Agent required by Nominatim |
 | `TRAILONE_REVERSE_GEOCODE_ACCEPT_LANGUAGE` | empty | Optional `Accept-Language`, for example `es` |
-| `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S` | `10` | Per-request timeout |
+| `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S` | `10` | Time for one request, including the whole reply |
 | `TRAILONE_REVERSE_GEOCODE_MIN_INTERVAL_S` | `1.0` | Minimum time between requests (never below 1.0 for the public server) |
 | `TRAILONE_REVERSE_GEOCODE_MAX_ATTEMPTS` | `3` | Attempts per coordinate (1–5) |
 | `TRAILONE_REVERSE_GEOCODE_CACHE_SIZE` | `2048` | In-memory cache entries (0 disables) |

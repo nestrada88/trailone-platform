@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     max_request_body_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
     # Track points, waypoints and route points together.
     max_points: int = Field(default=200_000)
+    # XML elements of every kind. A 20 MiB recording with heart rate, cadence and
+    # temperature on every point has about 650,000.
+    max_elements: int = Field(default=1_000_000, gt=0)
     # Waypoints one generate-waypoints request may create (markers + 5 fixed points).
     max_generated_waypoints: int = Field(default=5000, ge=5)
     # GPX files processed at once per process, from parsing to export (a 200,000-point

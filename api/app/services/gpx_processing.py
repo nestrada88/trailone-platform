@@ -132,7 +132,11 @@ class _TooManyPoints(Exception):
     pass
 
 
-def count_points(content: bytes, max_points: int) -> int:
+class _TooManyElements(Exception):
+    pass
+
+
+def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000) -> int:
     """Count track points, waypoints and route points with a streaming expat pass,
     before the full parse.
 
@@ -140,11 +144,18 @@ def count_points(content: bytes, max_points: int) -> int:
     minimal points), and the point limit can only be checked after it. This pass
     keeps memory constant, counts only real elements in any namespace or
     prefix (not text in comments or CDATA), and stops as soon as the limit is passed.
+
+    ``max_elements`` limits the elements of every kind, because each one takes memory
+    too: 20 MiB can hold millions of empty routes, links or extension elements.
     """
     count = 0
+    elements = 0
 
     def start(name, _attributes):
-        nonlocal count
+        nonlocal count, elements
+        elements += 1
+        if elements > max_elements:
+            raise _TooManyElements
         if name.rpartition(' ')[2] in _POINT_TAGS:
             count += 1
             if count > max_points:
@@ -159,6 +170,10 @@ def count_points(content: bytes, max_points: int) -> int:
     except _TooManyPoints:
         raise GPXProcessingError(
             f'GPX file contains more than {max_points} points. Maximum allowed is {max_points}.'
+        ) from None
+    except _TooManyElements:
+        raise GPXProcessingError(
+            f'GPX file contains more than {max_elements} XML elements. Maximum allowed is {max_elements}.'
         ) from None
     except expat.ExpatError as exc:
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
@@ -1282,9 +1297,9 @@ def build_enriched_gpx_bytes(original_gpx, waypoints) -> bytes:
         return output_path.read_bytes()
 
 
-def analyze_gpx(content: bytes, filename: str, max_points: int) -> dict:
+def analyze_gpx(content: bytes, filename: str, max_points: int, max_elements: int = 1_000_000) -> dict:
     require_gpx_extension(filename)
-    count_points(content, max_points)  # refuse oversized files before the full parse
+    count_points(content, max_points, max_elements)  # refuse oversized files before the full parse
     gpx = parse_gpx_bytes(content)
     parsed = parse_gpx_file(gpx, strict=True, max_points=max_points)
     elevation_stats = compute_elevation_statistics(parsed['points'], parsed['segment_points'])

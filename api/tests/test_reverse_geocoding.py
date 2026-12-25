@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import time
 import xml.etree.ElementTree as ET
 
 import gpxpy.gpx
@@ -391,3 +392,33 @@ def test_transport_connection_error_raises_oserror():
         port = probe.getsockname()[1]
     with pytest.raises(OSError):
         rg.urllib_transport(f'http://127.0.0.1:{port}/ok', {}, 2, rg.MAX_RESPONSE_BYTES)
+
+
+@pytest.mark.parametrize('slow_part', ['headers', 'body'])
+def test_transport_limits_the_whole_reply(slow_part):
+    """Each piece arrives well within the timeout, but the reply as a whole does not."""
+    with socket.create_server(('127.0.0.1', 0)) as server:
+        def trickle():
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n')
+                connection.sendall(b'X-Slow: ' if slow_part == 'headers' else b'\r\n')
+                try:
+                    for _ in range(100):
+                        connection.sendall(b'x')
+                        time.sleep(0.05)
+                except OSError:
+                    pass  # the client gave up, as it should
+
+        threading.Thread(target=trickle, daemon=True).start()
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            rg.urllib_transport(f'http://127.0.0.1:{server.getsockname()[1]}/', {}, 0.4, rg.MAX_RESPONSE_BYTES)
+        assert 0.3 < time.monotonic() - started < 2
+
+
+def test_slow_reply_is_retried_then_unresolved():
+    transport = FakeTransport(*[TimeoutError('The reply took too long.')] * 3)
+    assert make(transport).reverse(1.0, 1.0) is None
+    assert len(transport.calls) == 3

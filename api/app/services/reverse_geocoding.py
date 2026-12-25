@@ -19,7 +19,9 @@ Differences from the references, each closing a gap found in them:
 
 from __future__ import annotations
 
+import functools
 import http.client
+import io
 import json
 import logging
 import math
@@ -61,11 +63,69 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None  # urllib then raises HTTPError carrying the 3xx status
 
 
-_OPENER = urllib.request.build_opener(_RefuseRedirects())
+class _DeadlineReader(io.RawIOBase):
+    """Reads a socket until a fixed moment. A socket timeout alone restarts with every
+    piece received, so a server sending a few bytes at a time would never reach it."""
+
+    def __init__(self, raw: io.RawIOBase, sock, deadline: float) -> None:
+        self._raw = raw
+        self._sock = sock
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int | None:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('The reply took too long.')
+        self._sock.settimeout(remaining)
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+class _DeadlineResponse(http.client.HTTPResponse):
+    def __init__(self, sock, *args, deadline: float, **kwargs) -> None:
+        super().__init__(sock, *args, **kwargs)
+        self.fp = io.BufferedReader(_DeadlineReader(self.fp.detach(), sock, deadline))
+
+
+class _DeadlineConnection:
+    """Gives the whole reply, headers and body, ``timeout`` seconds from the start of the
+    request. Connecting and the TLS handshake are limited by the socket timeout."""
+
+    def __init__(self, *args, timeout: float, **kwargs) -> None:
+        super().__init__(*args, timeout=timeout, **kwargs)
+        self.response_class = functools.partial(_DeadlineResponse, deadline=time.monotonic() + timeout)
+
+
+class _HTTPConnection(_DeadlineConnection, http.client.HTTPConnection):
+    pass
+
+
+class _HTTPSConnection(_DeadlineConnection, http.client.HTTPSConnection):
+    pass
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(_HTTPConnection, req, **kwargs)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(_HTTPSConnection, req, **kwargs)
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects(), _HTTPHandler(), _HTTPSHandler())
 
 
 def urllib_transport(url: str, headers: dict, timeout_s: float, max_bytes: int) -> tuple[int, bytes]:
-    """Default transport: one GET, no redirects, body capped at ``max_bytes``."""
+    """Default transport: one GET, no redirects, body capped at ``max_bytes``,
+    the whole reply within ``timeout_s``."""
     request = urllib.request.Request(url, headers=headers, method='GET')
     try:
         with _OPENER.open(request, timeout=timeout_s) as response:
