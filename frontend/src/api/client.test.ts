@@ -1,6 +1,6 @@
 // Streaming mode of generateWaypoints: progress while place names are looked up.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateWaypoints } from "./client";
+import { analyzeGpx, generateWaypoints } from "./client";
 
 const GPX = '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="12" lon="-86"><name>Volcán</name></wpt></gpx>';
 const encoder = new TextEncoder();
@@ -73,5 +73,51 @@ describe("generateWaypoints streaming", () => {
     const result = await generateWaypoints(file, "ABC", 1, "auto", true, () => {});
     expect(result.geocoding).toEqual({ resolved: 1, unresolved: 0, skipped: 0 });
     expect(await result.blob.text()).toBe(GPX);
+  });
+});
+
+describe("error messages", () => {
+  const answer = (body: string, status: number, type = "application/json") =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status, headers: { "Content-Type": type } })));
+
+  it("shows the API's message", async () => {
+    answer('{"detail":"Uploaded GPX file is empty."}', 400);
+    await expect(analyzeGpx(file)).rejects.toThrow(/^Uploaded GPX file is empty\.$/);
+  });
+
+  it("turns the list of a 422 into text that names each field", async () => {
+    answer(JSON.stringify({ detail: [
+      { type: "float_parsing", loc: ["body", "step_size"], msg: "Input should be a valid number", input: "x" },
+      { type: "extra_forbidden", loc: ["body", "extra"], msg: "Extra inputs are not permitted", input: "1" },
+    ] }), 422);
+    await expect(generateWaypoints(file, "ABC", 1)).rejects.toThrow(
+      "The server refused the request. step_size: Input should be a valid number; extra: Extra inputs are not permitted");
+  });
+
+  it("says that the API is not answering when nginx sends its own 502 or 504", async () => {
+    for (const status of [502, 504]) {
+      answer("<html>Bad Gateway</html>", status, "text/html");
+      await expect(analyzeGpx(file)).rejects.toThrow(`The API is not answering (status ${status}).`);
+    }
+    answer("<html></html>", 418, "text/html");
+    await expect(analyzeGpx(file)).rejects.toThrow("Request failed with status 418");
+  });
+
+  it("tells an unreachable server from a file that can no longer be read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await expect(analyzeGpx(file)).rejects.toThrow("The server could not be reached.");
+    const moved = new File(["<gpx/>"], "moved.gpx");
+    moved.text = async () => { throw new DOMException("not readable", "NotReadableError"); };
+    await expect(analyzeGpx(moved)).rejects.toThrow("The file could not be read.");
+  });
+
+  it("explains an analysis that is not JSON", async () => {
+    answer("<html></html>", 200, "text/html");
+    await expect(analyzeGpx(file)).rejects.toThrow("The server's answer could not be read.");
+  });
+
+  it("explains a stream cut off in the middle of a line", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ndjsonResponse([encoder.encode('{"type":"start","total":2}\n{"type":"res')])));
+    await expect(generateWaypoints(file, "ABC", 1, "auto", true, () => {})).rejects.toThrow("The connection closed before the result arrived.");
   });
 });

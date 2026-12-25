@@ -7,6 +7,7 @@ import type { AnalyzeResponse } from "../api/client";
 import { resolveMethod } from "../verify/geo";
 import { parseGpx, segmentsOf } from "../verify/gpx";
 import { ExpectedMarker, expectedMarkers } from "../verify/measure";
+import css from "../styles.css?raw";
 import RouteViews from "./RouteViews";
 
 type Fixture = { case: string; prefix: string; step_km: string; method: "auto" | "geodesic" | "haversine"; source: string; output: string; analysis: AnalyzeResponse; headers: { total_distance_m: string } };
@@ -130,5 +131,14 @@ describe("route views details", () => {
   it("a zero-length track draws without a scale bar", () => {
     const { container } = draw(fixture("zero_length"));
     expect(container.querySelector("line.route-scale")).toBeNull();
+  });
+
+  it("every waypoint kind with its own style has a rule for the class it is drawn with", () => {
+    const { container } = draw(fixture("gaps"));
+    const drawn = new Set(Array.from(container.querySelectorAll("circle.route-marker"))
+      .flatMap(c => Array.from(c.classList)).filter(name => name.startsWith("kind-")));
+    const styled = new Set(Array.from(css.matchAll(/\.(kind-[a-z]+)/g), m => m[1]));
+    expect([...styled].sort()).toEqual(["kind-he", "kind-le", "kind-te", "kind-th"]);
+    for (const name of styled) expect(drawn).toContain(name);
   });
 });

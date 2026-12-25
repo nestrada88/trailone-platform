@@ -1,7 +1,7 @@
 // F2: a response for a file that is no longer selected must never be shown or exported.
 // Step verification: import checks, the estimate and review checks gate each step.
 // Source, analysis and output are real API data (scripts/gen_verify_fixtures.py).
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuidedGPXWorkflow from "./GuidedGPXWorkflow";
 import fixture from "../verify/__fixtures__/two_points.json";
@@ -246,5 +246,43 @@ describe("GuidedGPXWorkflow step verification", () => {
     const bytes = new TextEncoder().encode(fixture.output);
     const expected = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), x => x.toString(16).padStart(2, "0")).join("");
     expect(screen.getByText(expected)).toBeTruthy();
+  });
+});
+
+describe("GuidedGPXWorkflow keyboard and file handling", () => {
+  it("moves focus to the heading of each new stage, but not on first load", async () => {
+    render(<GuidedGPXWorkflow />);
+    expect(document.activeElement).toBe(document.body);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Configure" }));
+    configure();
+    fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Generate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
+    await settle(1, outputResponse());
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Review" }));
+  });
+
+  it("does not let the browser open a file dropped beside the drop zone", () => {
+    render(<GuidedGPXWorkflow />);
+    const drop = (types: string[]) => {
+      const event = createEvent.drop(document.body, { dataTransfer: { types, files: [], dropEffect: "copy" } });
+      fireEvent(document.body, event);
+      return event.defaultPrevented;
+    };
+    expect(drop(["Files"])).toBe(true);
+    expect(drop(["text/plain"])).toBe(false); // text dropped into a field still works
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the picker before it opens, so the same file can be chosen again", () => {
+    render(<GuidedGPXWorkflow />);
+    const input = document.getElementById("gpx-file") as HTMLInputElement;
+    let value = "C:\\fakepath\\a.gpx"; // the browser fires no change event while this stays the same
+    Object.defineProperty(input, "value", { configurable: true, get: () => value, set: next => { value = next; } });
+    fireEvent.click(input);
+    expect(value).toBe("");
   });
 });
