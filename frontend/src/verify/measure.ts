@@ -148,22 +148,28 @@ export interface ExpectedMarker extends GeoPoint {
   between?: [GeoPoint, GeoPoint];
 }
 
-/** Position at `targetM` along the track; past the end it is the last point. */
-function locate(segments: TrackPoint[][], measure: TrackMeasure, targetM: number) {
-  let cumulative = 0;
-  for (let s = 0; s < segments.length; s++) {
-    for (let i = 1; i < segments[s].length; i++) {
-      const d = measure.pairs[s][i - 1];
-      if (d > 0 && cumulative + d >= targetM) {
-        const a = segments[s][i - 1], b = segments[s][i];
-        return { point: interpolate(a, b, Math.max(0, targetM - cumulative) / d, measure.method), between: [a, b] as [GeoPoint, GeoPoint] };
+/**
+ * Finds the position at `targetM` along the track; past the end it is the last point.
+ * One walk serves every call, so targets must not decrease: a pair that ends before one
+ * target also ends before the next.
+ */
+function locator(segments: TrackPoint[][], measure: TrackMeasure) {
+  let cumulative = 0, s = 0, i = 1;
+  return (targetM: number) => {
+    for (; s < segments.length; s++, i = 1) {
+      for (; i < segments[s].length; i++) {
+        const d = measure.pairs[s][i - 1];
+        if (d > 0 && cumulative + d >= targetM) {
+          const a = segments[s][i - 1], b = segments[s][i];
+          return { point: interpolate(a, b, Math.max(0, targetM - cumulative) / d, measure.method), between: [a, b] as [GeoPoint, GeoPoint] };
+        }
+        cumulative += d;
       }
-      cumulative += d;
     }
-  }
-  const last = segments[segments.length - 1];
-  const b = last[last.length - 1];
-  return { point: { lat: b.lat, lon: b.lon, ele: b.ele }, between: undefined };
+    const last = segments[segments.length - 1];
+    const b = last[last.length - 1];
+    return { point: { lat: b.lat, lon: b.lon, ele: b.ele }, between: undefined };
+  };
 }
 
 export interface ExpectationInput {
@@ -173,13 +179,15 @@ export interface ExpectationInput {
   method: MethodChoice;
   /** distance markers in the output; used only to choose within distanceMarkerRange */
   generatedMarkers?: number;
+  /** the source measured with the same method, when the caller already has it */
+  measure?: TrackMeasure;
 }
 
 /** The waypoints the API should generate, in its order, from the browser's own arithmetic. */
-export function expectedMarkers({ source, prefix, stepKm, method, generatedMarkers }: ExpectationInput): ExpectedMarker[] {
+export function expectedMarkers({ source, prefix, stepKm, method, generatedMarkers, measure: measured }: ExpectationInput): ExpectedMarker[] {
   const segments = segmentsOf(source);
   const points = segments.flat();
-  const measure = measureTrack(segments, resolveMethod(method, points.length));
+  const measure = measured ?? measureTrack(segments, resolveMethod(method, points.length));
   const stepM = stepKm * 1000;
   const decimals = markerDecimals(stepKm);
   const range = distanceMarkerRange(measure.totalM, stepM);
@@ -190,15 +198,16 @@ export function expectedMarkers({ source, prefix, stepKm, method, generatedMarke
 
   // Halfway goes in after the markers up to its pair, as the API inserts it.
   const kms: ExpectedMarker[] = [];
+  const locate = locator(segments, measure);
   for (let k = 1; k <= markerCount; k++) {
     const atM = k * stepM;
-    const { point, between } = locate(segments, measure, atM);
+    const { point, between } = locate(atM);
     const label = markerLabel(k * stepKm, decimals, prefix);
     kms.push({ kind: "KM", ...label, ...point, atM, between });
   }
   let halfway: ExpectedMarker | null = null;
   if (measure.totalM > 0) {
-    const { point, between } = locate(segments, measure, halfM);
+    const { point, between } = locator(segments, measure)(halfM);
     halfway = { kind: "MP", name: `${prefix}_MP`, desc: "Halfway Point", ...point, atM: halfM, between };
   }
   if (halfway) {

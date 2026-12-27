@@ -230,6 +230,14 @@ describe("track plot projection", () => {
     });
   }
 
+  it("gives the fitted points exactly where project() puts them", () => {
+    for (const f of FIXTURES) {
+      const points = setup(f).segments.flat();
+      const projection = fitProjection(points, W, H, PAD);
+      expect(projection.points).toEqual(points.map(p => projection.project(p)));
+    }
+  });
+
   it("crossing 180°: the drawn line is continuous (no jump across the frame)", () => {
     const { segments } = setup(fixture("antimeridian"));
     const projection = fitProjection(segments.flat(), W, H, PAD);

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AnalyzeResponse } from "../api/client";
 import { resolveMethod } from "../verify/geo";
 import { parseGpx, segmentsOf } from "../verify/gpx";
-import { ExpectedMarker, expectedMarkers } from "../verify/measure";
+import { ExpectedMarker, expectedMarkers, measureTrack } from "../verify/measure";
 import css from "../styles.css?raw";
 import RouteViews from "./RouteViews";
 
@@ -22,7 +22,7 @@ function draw(f: Fixture, selected: string | null = null, onSelect = vi.fn()) {
   const source = parseGpx(f.source);
   const method = resolveMethod(f.method, segmentsOf(source).flat().length);
   const markers: ExpectedMarker[] = expectedMarkers({ source, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method });
-  const view = render(<RouteViews source={source} method={method} markers={markers} selected={selected} onSelect={onSelect} />);
+  const view = render(<RouteViews source={source} measure={measureTrack(segmentsOf(source), method)} markers={markers} selected={selected} onSelect={onSelect} />);
   return { ...view, source, markers, onSelect };
 }
 

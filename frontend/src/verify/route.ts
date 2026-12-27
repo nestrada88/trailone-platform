@@ -81,6 +81,8 @@ export function niceTicks(min: number, max: number, target: number): number[] {
 
 export interface Projection {
   project(point: GeoPoint): XY;
+  /** the points it was fitted to, projected, in order */
+  points: XY[];
   /** pixels per metre */
   scale: number;
 }
@@ -111,8 +113,8 @@ export function fitProjection(points: GeoPoint[], width: number, height: number,
     return { x: s * Math.sin(a), y: s * Math.cos(a) };
   };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const p of points) {
-    const q = plane(p);
+  const planed = points.map(plane);
+  for (const q of planed) {
     minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
     minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
   }
@@ -120,13 +122,8 @@ export function fitProjection(points: GeoPoint[], width: number, height: number,
   const innerW = width - 2 * padding, innerH = height - 2 * padding;
   const scale = spanX > 0 || spanY > 0 ? Math.min(spanX > 0 ? innerW / spanX : Infinity, spanY > 0 ? innerH / spanY : Infinity) : 0;
   const midX = Number.isFinite(minX) ? (minX + maxX) / 2 : 0, midY = Number.isFinite(minY) ? (minY + maxY) / 2 : 0;
-  return {
-    scale,
-    project(p: GeoPoint): XY {
-      const q = plane(p);
-      return { x: width / 2 + (q.x - midX) * scale, y: height / 2 - (q.y - midY) * scale };
-    },
-  };
+  const place = (q: XY): XY => ({ x: width / 2 + (q.x - midX) * scale, y: height / 2 - (q.y - midY) * scale });
+  return { scale, project: p => place(plane(p)), points: planed.map(place) };
 }
 
 /** Drop consecutive points that fall on the same pixel; the first and last are kept. */

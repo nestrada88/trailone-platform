@@ -2,10 +2,11 @@
 // A failed check blocks the next step; "na" means the data does not exist in the file.
 import type { AnalyzeResponse, GeocodingSummary } from "../api/client";
 import { GeoPoint, Method, MethodChoice, horizontalDistance, resolveMethod } from "./geo";
-import { ParsedGpx, TrackPoint, Waypoint, parseTime, segmentsOf } from "./gpx";
+import { ParsedGpx, TrackPoint, Waypoint, parseTime, parseXml, readGpx, segmentsOf } from "./gpx";
 import { carriedInOutput, expectedFromGpx10, firstDifference } from "./gpx10";
 import { compareContent } from "./content";
-import { ExpectedMarker, SourceFacts, distanceMarkerRange, expectedMarkers, measureTrack } from "./measure";
+import { ExpectedMarker, SourceFacts, TrackMeasure, distanceMarkerRange, expectedMarkers, measureTrack } from "./measure";
+import { Steps, runNow } from "./steps";
 import { fmtCoord, fmtDistance, fmtElevation, fmtOffset, fmtTime } from "../format";
 import { ELEVATION_STAT_M, MARKER_ELEVATION_M, MARKER_POSITION_M, ON_TRACK_EXCESS_M, withinTotal } from "./tolerance";
 
@@ -173,7 +174,6 @@ export function estimate(report: AnalyzeResponse, facts: SourceFacts, stepKm: nu
 
 export interface ReviewInput {
   source: ParsedGpx;
-  output: ParsedGpx;
   report: AnalyzeResponse;
   prefix: string;
   stepKm: number;
@@ -183,7 +183,7 @@ export interface ReviewInput {
   serverMethod: Method | null;
   geocoding: GeocodingSummary | null;
   estimateTotal: number;
-  /** raw documents, for what the parsed model does not hold (GPX 1.0 fields) */
+  /** the documents as text; the source again for what its parsed model does not hold (GPX 1.0 fields) */
   sourceText: string;
   outputText: string;
 }
@@ -192,6 +192,10 @@ export interface ReviewResult {
   checks: Check[];
   expected: ExpectedMarker[];
   generated: Waypoint[];
+  /** track points in the output */
+  trackPoints: number;
+  /** the source track as measured for these checks */
+  measure: TrackMeasure;
 }
 
 const DESCRIPTION_SEPARATOR = " \u2014 ";
@@ -208,12 +212,20 @@ const sameTrackPoint = (a: TrackPoint, b: TrackPoint) => sameExported(a, b) && a
 const trim = (v: string | null) => (v === null ? null : v.trim());
 const sameWaypoint = (a: Waypoint, b: Waypoint) => sameExported(a, b) && trim(a.name) === trim(b.name) && trim(a.desc) === trim(b.desc);
 
-export function reviewChecks(input: ReviewInput): ReviewResult {
-  const { source, output, report, prefix, stepKm, method } = input;
+export const reviewChecks = (input: ReviewInput): ReviewResult => runNow(reviewSteps(input));
+
+/** The review checks, in steps. Each document is parsed once: parsing cannot be interrupted. */
+export function* reviewSteps(input: ReviewInput): Steps<ReviewResult> {
+  const { source, report, prefix, stepKm, method } = input;
+  const outputXml = parseXml(input.outputText);
+  yield;
+  const output = yield* readGpx(outputXml);
+  const sourceXml = parseXml(input.sourceText);
+  yield;
   const checks: Check[] = [];
   const srcPoints = source.tracks.flat(2), outPoints = output.tracks.flat(2);
   const resolved = resolveMethod(method, srcPoints.length);
-  const content = compareContent(input.sourceText, input.outputText, source.waypoints.length);
+  const content = yield* compareContent(sourceXml, outputXml, source.waypoints.length);
 
   checks.push(check("R1", "Output is GPX 1.1", output.version === "1.1", "1.1", output.version ?? "missing"));
 
@@ -248,7 +260,8 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
     [`${own.totalM} m${analysed ? `; analysis ${analysed.total_distance_m} m` : ""}`, serverTotalM === null ? "not reported" : `${serverTotalM} m`]));
 
   const generatedMarkers = generated.filter(w => (w.name ?? "").trim().startsWith(`${prefix}_KM`)).length;
-  const expected = expectedMarkers({ source, prefix, stepKm, method, generatedMarkers });
+  const expected = expectedMarkers({ source, prefix, stepKm, method, generatedMarkers, measure: own });
+  yield;
   // The estimate counts a marker that falls on the very end; the API may not have placed it.
   const range = distanceMarkerRange(own.totalM, stepKm * 1000);
   const unplaced = range.max - expected.filter(m => m.kind === "KM").length;
@@ -327,13 +340,13 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
       "on the segment between their two track points", `largest deviation ${fmtOffset(worstExcess)}`));
   }
 
-  const carried = expectedFromGpx10(input.sourceText);
+  const carried = yield* expectedFromGpx10(sourceXml);
   const count = (m: Map<string, string[]>) => [...m.values()].reduce((n, v) => n + v.length, 0);
   if (!carried || (carried.fields.size === 0 && carried.privates.size === 0)) {
     checks.push(na("R17", "GPX 1.0 speed, course and private elements kept", carried ? "None in this GPX 1.0 file" : "The source is not GPX 1.0"));
   } else {
-    const found = carriedInOutput(input.outputText, source.waypoints.length);
-    const difference = firstDifference(carried.fields, found.fields) ?? firstDifference(carried.privates, found.privates);
+    const found = yield* carriedInOutput(outputXml, source.waypoints.length);
+    const difference = (yield* firstDifference(carried.fields, found.fields)) ?? (yield* firstDifference(carried.privates, found.privates));
     checks.push(check("R17", "GPX 1.0 speed, course and private elements kept (in <extensions>)", difference === null,
       `${count(carried.fields)} values, ${count(carried.privates)} elements`,
       difference ?? `${count(found.fields)} values, ${count(found.privates)} elements`));
@@ -346,5 +359,5 @@ export function reviewChecks(input: ReviewInput): ReviewResult {
   const metadataLabel = "File metadata and extensions kept";
   checks.push(content.metadataValues === 0 && content.metadata === null ? na("R19", metadataLabel, "None in the file") :
     check("R19", metadataLabel, content.metadata === null, `${content.metadataValues} values`, content.metadata ?? `${content.metadataValues} values`));
-  return { checks, expected, generated };
+  return { checks, expected, generated, trackPoints: outPoints.length, measure: own };
 }
