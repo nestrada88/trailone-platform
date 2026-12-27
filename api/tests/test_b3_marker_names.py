@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import gpxpy.gpx
 import pytest
-from app.services.gpx_processing import generate_waypoints
+from app.services.gpx_processing import generate_waypoints, marker_decimals, marker_label
 
 
 def markers(step: float, n: int = 101) -> list[tuple[str, str]]:
@@ -51,3 +51,28 @@ def test_names_are_unique_and_match_k_times_step(step):
         value = float(name.split('_KM')[1])
         assert value == pytest.approx(k * step, abs=1e-9), (name, k)
         assert float(description.split(' km')[0]) == pytest.approx(k * step, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    'step, k, text',
+    [
+        (0.0078125, 1, '0.007813'),  # to the even digit it would be 0.007812
+        (0.0078125, 2, '0.015625'),
+        (0.0078125, 3, '0.023438'),
+        (0.0078125, 5, '0.039063'),
+        (1.0078125, 1, '1.007813'),
+        (0.0000085, 1, '0.000008'),  # no half: the number stored is just below 0.0000085
+        (0.0078124, 1, '0.007812'),
+        (0.0078126, 1, '0.007813'),
+    ],
+)
+def test_an_exact_half_in_the_sixth_decimal_rounds_up(step, k, text):
+    name, description = marker_label(k * step, marker_decimals(step), 'ABC')
+    assert name == f'ABC_KM{text.zfill(10)}'
+    assert description == f'{text} km Marker'
+
+
+@pytest.mark.parametrize('step', [0.0078125, 0.0234375, 0.00390625, 0.0000015, 0.000001])
+def test_names_stay_unique_when_the_step_needs_more_than_six_decimals(step):
+    names = [marker_label(k * step, marker_decimals(step), 'ABC')[0] for k in range(1, 5001)]
+    assert len(set(names)) == len(names)

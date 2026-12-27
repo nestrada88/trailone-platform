@@ -52,6 +52,7 @@ RUNS = [
     ('zero_length', '1', 'auto'),
     ('tied_extremes', '0.2', 'auto'),
     ('decimal_step', '0.1', 'haversine'),
+    ('half_step', '0.0078125', 'auto'),  # names keep 6 decimals: every other one ends in an exact half
     ('small_numbers', '0.05', 'auto'),
     ('random_3', '0.37', 'haversine'),
     ('random_11', '0.123456', 'geodesic'),
@@ -59,6 +60,7 @@ RUNS = [
 
 CASES = dict(battery.CASES)
 CASES['decimal_step'] = battery.case_exact_multiple
+CASES['half_step'] = battery.case_two_points
 CASES['random_3'] = lambda: battery.random_track(3)
 CASES['random_11'] = lambda: battery.random_track(11)
 

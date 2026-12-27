@@ -367,7 +367,7 @@ When waypoint generation succeeds, the downloaded GPX file contains:
   - a longitude of exactly +180 is written as -180, the same meridian, because GPX 1.1 allows only -180 ≤ longitude < 180
   - times are kept to the microsecond (further digits are cut, and the browser checks compare them at that precision) and coordinates to double precision (about 15 significant digits)
   - elements that GPX does not define where they stand, such as `<speed>` directly in a GPX 1.1 track point, are not exported; review check R18 names them
-- distance markers at the requested interval, named `PREFIX_KM001`, `PREFIX_KM002`, … for whole-km steps and `PREFIX_KM000.5`, `PREFIX_KM001.0`, … for fractional steps; distance is measured within each track segment, so gaps between segments are not counted
+- distance markers at the requested interval, named `PREFIX_KM001`, `PREFIX_KM002`, … for whole-km steps and `PREFIX_KM000.5`, `PREFIX_KM001.0`, … for fractional steps, with at most six decimals (an exact half rounds up, so a 0.0078125 km step starts at `PREFIX_KM000.007813`; the position still uses the exact step); distance is measured within each track segment, so gaps between segments are not counted
 - markers for the trail head (`PREFIX_TH`), trail end (`PREFIX_TE`) and halfway point (`PREFIX_MP`), plus the highest (`PREFIX_HE`) and lowest (`PREFIX_LE`) point when the track has elevation data. Files exported before this naming use `HLF`, `HGH`, `LWT` and two-digit kilometres; they are not changed when uploaded again
 - the uploaded file's own metadata:
   - kept: name, description, author, copyright, links, keywords and extensions; a missing name, description or author gets a TrailOne default; a missing copyright stays missing
