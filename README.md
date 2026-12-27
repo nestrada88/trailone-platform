@@ -141,7 +141,7 @@ The interface has five stages. Every value it shows is checked against an indepe
 
 Tolerances (`frontend/src/verify/tolerance.ts`): values copied from the file must match exactly; computed marker positions and elevations within 0.5 m; distances within 0.01 %. The number of markers comes from the browser's own distance; only a marker within rounding (one part in 10⁹) of the very end of the track may be present or absent.
 
-Markers are placed on the path the distance method measures: the WGS-84 geodesic for `geodesic`, the great circle for `haversine` (elevation is interpolated linearly). This holds across 180° of longitude and near the poles; the review checks (R14–R16) confirm it for every marker.
+Markers are placed on the path the distance method measures: the WGS-84 geodesic for `geodesic`, the great circle for `haversine` (elevation is interpolated linearly). This holds across 180° of longitude and near the poles; the review checks (R14–R16) confirm it for every marker. Two consecutive track points on opposite sides of the Earth (within about 640 m of exactly opposite) have no usable great circle between them, so generation with `haversine` is refused with HTTP 400; `geodesic` works.
 
 ## Using the REST API
 

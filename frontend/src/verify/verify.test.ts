@@ -315,6 +315,11 @@ describe("Configure estimate", () => {
 // ---------------------------------------------------------------- arithmetic and parsing
 
 describe("arithmetic", () => {
+  it("measures half a turn between opposite points, where rounding passes 1", () => {
+    const a = { lat: 86.9738, lon: -73.2269, ele: null }, b = { lat: -86.9738, lon: 106.7731, ele: null };
+    expect(horizontalDistance(a, b, "haversine")).toBeCloseTo(Math.PI * 6_371_000, 0);
+  });
+
   it("counts markers with the API's rule at the floating-point boundary", () => {
     const total = 11062.720533084492, step = 2.2143155590641497;
     // Python's total // step is exact (4995); the placement loop compares the rounded k * step.
