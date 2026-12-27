@@ -38,6 +38,9 @@ function normal(name: string, value: string): string {
 
 const linkText = (href: string, text: string, type: string) => `link=${[href.trim(), text, type].filter(Boolean).join(" | ")}`;
 
+/** Both parts, kept apart: "a@b" at "c" is not "a" at "b@c". A missing part is empty. */
+const emailText = (id: string | null, domain: string | null) => `id=${JSON.stringify(id ?? "")} domain=${JSON.stringify(domain ?? "")}`;
+
 class Reader {
   readonly root: Element;
   private readonly ns: string | null;
@@ -148,13 +151,14 @@ function metadataOf(reader: Reader, withExtensions: boolean): Metadata {
     set("author name", trimmed(one(holder, "author")));
     // GPX 1.1 needs a domain: an address without "@" is written with domain "unknown"
     const email = trimmed(one(holder, "email"));
-    set("author email", email && !email.includes("@") ? `${email}@unknown` : email);
+    const at = email.indexOf("@");
+    if (email) set("author email", at < 0 ? emailText(email, "unknown") : emailText(email.slice(0, at), email.slice(at + 1)));
     const url = trimmed(one(holder, "url")), text = trimmed(one(holder, "urlname"));
     if (url || text) links = [linkText(url, text, "")];
   } else {
     const author = one(holder, "author"), email = one(author, "email"), authorLink = one(author, "link");
     set("author name", trimmed(one(author, "name")));
-    if (email) set("author email", `${email.getAttribute("id") ?? ""}@${email.getAttribute("domain") ?? ""}`);
+    if (email) set("author email", emailText(email.getAttribute("id"), email.getAttribute("domain")));
     if (authorLink) set("author link", reader.link(authorLink));
     const copyright = one(holder, "copyright");
     set("copyright holder", (copyright?.getAttribute("author") ?? "").trim());
