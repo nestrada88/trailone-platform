@@ -99,13 +99,10 @@ input[type="file"]::file-selector-button { border: 0; margin-right: 15px; paddin
 .metric span { font-size: 11px; color: var(--ui-text-2); }
 .metric strong { font-size: clamp(18px, 2.4vw, 24px); font-weight: 800; letter-spacing: -.03em; white-space: nowrap; margin: 5px 0 3px; font-variant-numeric: tabular-nums; }
 .metric small { color: var(--ui-text-2); font-size: 11px; }
-.summary-footer { padding: 12px 18px; background: var(--ui-surface-alt); border-top: 1px solid var(--ui-divider); font-size: 11px; color: var(--ui-text); line-height: 1.6; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 21px; }
 .full-span { grid-column: 1 / -1; }
 .notice-band { padding: 14px; background: var(--ui-surface-alt); border-left: 4px solid var(--ui-accent); font-size: 13px; line-height: 1.5; margin: 23px 0 0; }
 .section-title { margin: 11px 0 15px; }
-.marker-list { border-top: 1px solid var(--ui-divider); margin: 0; padding: 0; list-style: none; max-height: 240px; overflow: auto; }
-.marker-list li { padding: 10px 0; border-bottom: 1px solid var(--ui-divider); display: flex; gap: 14px; font-size: 13px; }
 .marker-index { color: var(--ui-text-2); font-size: 12px; font-weight: 800; }
 .confirm-control { margin-top: 20px; padding: 16px; background: var(--ui-surface-alt); display: flex; gap: 12px; line-height: 1.5; font-size: 13px; cursor: pointer; }
 .confirm-control input { width: 20px; height: 20px; accent-color: var(--ui-accent); flex: 0 0 auto; margin: 0; }

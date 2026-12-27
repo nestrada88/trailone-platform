@@ -34,6 +34,8 @@ def test_build_outputs_are_ignored():
         'api/.coverage',
         'api/.coverage.host.1234.567890',
         'api/htmlcov/index.html',
+        'api/.venv/pyvenv.cfg',  # the virtual environment the README creates
+        'docker-compose.override.yml',
     ):
         assert ignored(path), path
 
