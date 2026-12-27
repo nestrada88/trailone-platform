@@ -127,7 +127,7 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if "--check" in sys.argv:
-        stale = [p for p, text in outputs.items() if not p.exists() or p.read_text() != text]
+        stale = [p for p, text in outputs.items() if not p.exists() or p.read_text("utf-8") != text]
         for path in stale:
             print(f"ERROR: {path.relative_to(ROOT)} is not synchronized", file=sys.stderr)
         if stale:
@@ -135,7 +135,7 @@ def main() -> int:
         print("PASS: palettes, derivations, contrast requirements and generated CSS match")
         return 0
     for path, text in outputs.items():
-        path.write_text(text)
+        path.write_text(text, "utf-8", newline="\n")
         print(f"Generated {path.relative_to(ROOT)}")
     return 0
 

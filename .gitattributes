@@ -1,0 +1,3 @@
+# Compared byte for byte with their SHA-256: Git must not change their line endings,
+# which it does on Windows by default.
+frontend/brand/* -text

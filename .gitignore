@@ -10,7 +10,11 @@ htmlcov/
 
 .env
 venv/
+.venv/
 .env.*
+
+# Settings of this machine; Compose merges it by itself (see README)
+docker-compose.override.yml
 
 *.log
 
