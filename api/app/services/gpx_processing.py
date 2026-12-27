@@ -680,6 +680,16 @@ def compute_elevation_statistics(trackpoints, segments=None) -> dict | None:
     }
 
 
+# Radians, about 640 m. This close to the exact opposite point, rounding moves a marker on
+# the great circle by more than 0.1 m, and at the opposite point its direction is undefined.
+ANTIPODAL_ANGLE = 1e-4
+
+
+def _central_angle(h: float) -> float:
+    """Angle between two points from their haversine; rounding can put ``h`` just above 1."""
+    return 2 * math.atan2(math.sqrt(h), math.sqrt(max(0.0, 1 - h)))
+
+
 def calculate_3d_distance(point1, point2, distance_method: str = 'auto', dataset_size: Optional[int] = None):
     if point1 is point2:
         return 0.0, 'geodesic' if distance_method == 'auto' else distance_method
@@ -706,7 +716,7 @@ def calculate_3d_distance(point1, point2, distance_method: str = 'auto', dataset
             math.sin(dlat / 2) ** 2
             + math.cos(lat1_r) * math.cos(lat2_r) * math.sin(dlon / 2) ** 2
         )
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+        c = _central_angle(a)
         horizontal_distance = EARTH_RADIUS_M * c
     else:
         raise GPXProcessingError("Invalid distance method. Allowed values: 'auto', 'geodesic', 'haversine'.")
@@ -769,9 +779,14 @@ def intermediate_position(lat1: float, lon1: float, lat2: float, lon2: float,
         raise GPXProcessingError(f'Unsupported distance method: {method}')
     phi1, lam1, phi2, lam2 = map(math.radians, (lat1, lon1, lat2, lon2))
     h = math.sin((phi2 - phi1) / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin((lam2 - lam1) / 2) ** 2
-    delta = 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))  # central angle
+    delta = _central_angle(h)
     if delta < 1e-15:  # same horizontal position: only the elevation differs
         return lat1, lon1
+    if math.pi - delta < ANTIPODAL_ANGLE:
+        raise GPXProcessingError(
+            'Two consecutive track points lie on opposite sides of the Earth, where the haversine '
+            "path between them is not defined. Use the 'geodesic' distance method."
+        )
     a = math.sin((1 - fraction) * delta) / math.sin(delta)
     b = math.sin(fraction * delta) / math.sin(delta)
     x = a * math.cos(phi1) * math.cos(lam1) + b * math.cos(phi2) * math.cos(lam2)
