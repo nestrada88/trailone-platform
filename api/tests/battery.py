@@ -272,3 +272,20 @@ def case_gpx10_private() -> bytes:
 
 
 CASES['gpx10_private'] = case_gpx10_private
+
+
+def case_small_numbers() -> bytes:
+    """Values below 0.0001 with many decimals, beside the equator and Greenwich."""
+    points = [
+        trkpt('0.000095315941237', '-0.000063428263518', '0.000012345678912'),
+        trkpt('-0.00000098118765432', '0.0000005353412345', '-0.00000000001234'),
+        trkpt('0.002', '1.028478e-6', '12.5'),
+    ]
+    waypoints = (
+        '<wpt lat="0.000000123456789" lon="-0.000020851222333"><ele>0.00002302352123</ele>'
+        '<hdop>0.0000123456789012</hdop><name>Zero</name></wpt>'
+    )
+    return gpx([[points]], waypoints=waypoints)
+
+
+CASES['small_numbers'] = case_small_numbers

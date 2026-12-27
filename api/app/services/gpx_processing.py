@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import decimal
 import io
 import itertools
 import math
@@ -18,6 +19,7 @@ import gpxpy
 import gpxpy.gpx
 import gpxpy.gpxfield
 import gpxpy.parser
+import gpxpy.utils
 from geographiclib.geodesic import Geodesic
 from geopy.distance import geodesic
 
@@ -25,6 +27,22 @@ from geopy.distance import geodesic
 # comments, namespaces and malformed input) would depend on what else is installed.
 # The API is built and tested with the standard library: pin it.
 gpxpy.parser.mod_etree = ET
+
+
+def _number_text(value) -> str:
+    """A number as GPX text: every digit of the float, never an exponent.
+
+    gpxpy cuts a number that Python prints with an exponent (below 0.0001) to 10
+    decimals, so a point within 11 m of the equator or of Greenwich moved slightly and
+    the browser checks blocked the export.
+    """
+    text = str(value)
+    if isinstance(value, float) and 'e' in text:
+        return format(decimal.Decimal(text), 'f')
+    return text
+
+
+gpxpy.utils.make_str = _number_text  # gpxpy writes every number and attribute with it
 
 from app.core.exceptions import GPXProcessingError
 
@@ -1028,6 +1046,12 @@ def _write_lon_180_as_minus_180(root: ET.Element, ns: str) -> None:
             elem.set('lon', '-' + text.strip().lstrip('+'))
 
 
+def _bounds_longitude(value: float) -> str:
+    """8 decimals, but never the 180.00000000 that GPX 1.1 does not allow (it is < 180)."""
+    text = f'{value:.8f}'
+    return '179.99999999' if text == '180.00000000' else text
+
+
 def save_gpx_file(
     original_gpx,
     waypoints,
@@ -1227,9 +1251,9 @@ def save_gpx_file(
             _qname(gpx_ns, 'bounds'),
             {
                 'minlat': f'{min_lat:.8f}',
-                'minlon': f'{min_lon:.8f}',
+                'minlon': _bounds_longitude(min_lon),
                 'maxlat': f'{max_lat:.8f}',
-                'maxlon': f'{max_lon:.8f}',
+                'maxlon': _bounds_longitude(max_lon),
             },
         )
 

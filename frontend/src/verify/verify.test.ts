@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(22);
+    expect(FIXTURES.length).toBe(23);
   });
 
   for (const f of FIXTURES) {
