@@ -269,6 +269,7 @@ Elevations are optional and follow the same range as a file's track points, -100
 The GPX uploader expects:
 
 - a valid GPX 1.0 or 1.1 file with a `.gpx` extension (any letter case), encoded in UTF-8
+- no XML entity declarations (`<!ENTITY …>`), which GPX does not use: a small file could expand to gigabytes. The built-in ones, such as `&amp;`, and character references, such as `&#233;`, are accepted
 - at least one track; every track in the file needs a segment and every segment a point, so one empty track or segment gets the whole file refused
 - at least one track segment with two or more points
 - latitude from -90 to 90 and longitude from -180 to 180 for every track point, waypoint and route point; one outside gets the whole file refused

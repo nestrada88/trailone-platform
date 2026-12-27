@@ -136,6 +136,10 @@ class _TooManyElements(Exception):
     pass
 
 
+class _EntityDeclared(Exception):
+    pass
+
+
 def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000) -> int:
     """Count track points, waypoints and route points with a streaming expat pass,
     before the full parse.
@@ -147,6 +151,11 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
 
     ``max_elements`` limits the elements of every kind, because each one takes memory
     too: 20 MiB can hold millions of empty routes, links or extension elements.
+
+    A file that declares XML entities is refused: each reference repeats the declared
+    text, so a file within every limit could expand to a hundred times its size. GPX
+    declares none; the five built into XML (such as &amp;) and character references need
+    no declaration.
     """
     count = 0
     elements = 0
@@ -161,8 +170,12 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
             if count > max_points:
                 raise _TooManyPoints
 
+    def entity_declared(*_declaration):
+        raise _EntityDeclared
+
     parser = expat.ParserCreate(namespace_separator=' ')
     parser.StartElementHandler = start
+    parser.EntityDeclHandler = entity_declared
     try:
         for offset in range(0, len(content), _COUNT_CHUNK_BYTES):
             parser.Parse(content[offset:offset + _COUNT_CHUNK_BYTES], False)
@@ -175,6 +188,8 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
         raise GPXProcessingError(
             f'GPX file contains more than {max_elements} XML elements. Maximum allowed is {max_elements}.'
         ) from None
+    except _EntityDeclared:
+        raise GPXProcessingError('GPX file declares XML entities (<!ENTITY>), which are not accepted.') from None
     except expat.ExpatError as exc:
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
     return count
