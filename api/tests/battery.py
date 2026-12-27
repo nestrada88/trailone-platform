@@ -132,6 +132,21 @@ def case_times() -> bytes:
     return gpx([[pts]])
 
 
+def case_microsecond_times() -> bytes:
+    """Times that differ, and go backwards, by less than a millisecond."""
+    times = [
+        '2026-01-01T10:00:00.0005Z',
+        '2026-01-01T10:00:00.0002Z',  # 0.3 ms backwards
+        '2026-01-01T12:00:00.000199+02:00',  # 10:00:00.000199Z: 1 microsecond backwards
+        '2026-01-01T10:00:00.0001999Z',  # the same microsecond: further digits are cut
+        '2026-01-01T10:00:00.0001991',  # still the same: not a step backwards
+        '2026-01-01T10:00:00.9999999Z',  # cut to .999999, not rounded up to 10:00:01
+        '2026-01-01T10:00:01.000001Z',
+    ]
+    wpt = '<wpt lat="12.0005" lon="-86.0"><time>2026-01-01T09:00:00.000123Z</time><name>Spring</name></wpt>'
+    return gpx([[[trkpt(round(12.0 + i * 0.001, 9), -86.0, 1.0, t) for i, t in enumerate(times)]]], waypoints=wpt)
+
+
 def case_gpx10() -> bytes:
     return gpx([[meridian(15)]], version='1.0')
 
@@ -196,6 +211,7 @@ CASES = {
     'antimeridian': case_antimeridian,
     'near_pole': case_near_pole,
     'times': case_times,
+    'microsecond_times': case_microsecond_times,
     'gpx10': case_gpx10,
     'source_waypoints': case_source_waypoints,
     'shorter_than_step': case_shorter_than_step,

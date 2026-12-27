@@ -41,6 +41,7 @@ RUNS = [
     ('antimeridian', '0.01', 'geodesic'),
     ('near_pole', '0.005', 'haversine'),
     ('times', '0.1', 'auto'),
+    ('microsecond_times', '0.1', 'auto'),
     ('gpx10', '0.4', 'auto'),
     ('gpx10_fields', '0.1', 'auto'),
     ('gpx10_private', '0.1', 'auto'),

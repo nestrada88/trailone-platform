@@ -65,7 +65,7 @@ export interface SourceFacts {
   start: TrackPoint;
   end: TrackPoint;
   bounds: { minLat: number; minLon: number; maxLat: number; maxLon: number };
-  times: { count: number; first: number; last: number; backwardSteps: number } | null;
+  times: { count: number; first: bigint; last: bigint; backwardSteps: number } | null;
   elevation: ElevationStats | null;
   geodesic: TrackMeasure;
   haversine: TrackMeasure;
@@ -75,7 +75,7 @@ export function sourceFacts(gpx: ParsedGpx): SourceFacts {
   const segments = segmentsOf(gpx);
   const points = segments.flat();
   if (points.length < 2) throw new Error("The track needs at least two points.");
-  const timed = points.map(p => p.time).filter((t): t is number => t !== null);
+  const timed = points.map(p => p.time).filter((t): t is bigint => t !== null);
   let backwardSteps = 0;
   for (let i = 1; i < timed.length; i++) if (timed[i] < timed[i - 1]) backwardSteps++;
   let minLat = Infinity, minLon = Infinity, maxLat = -Infinity, maxLon = -Infinity;

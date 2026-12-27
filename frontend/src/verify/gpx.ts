@@ -6,8 +6,8 @@ import type { GeoPoint } from "./geo";
 import { BATCH, Steps, runNow } from "./steps";
 
 export interface TrackPoint extends GeoPoint {
-  /** UTC milliseconds; a time without an offset is read as UTC (GPX 1.1 schema). */
-  time: number | null;
+  /** UTC microseconds; a time without an offset is read as UTC (GPX 1.1 schema). */
+  time: bigint | null;
 }
 
 export interface Waypoint extends GeoPoint {
@@ -41,12 +41,35 @@ function number(text: string | null | undefined, what: string): number {
   return value;
 }
 
-export function parseTime(text: string): number {
+/**
+ * UTC microseconds, the precision the export keeps; further digits are cut, not rounded.
+ * Date.parse keeps only milliseconds, so it reads the whole seconds and the fraction is
+ * read here. A bigint, because a number cannot hold the microseconds of every year from
+ * 1 to 9999.
+ */
+export function parseTime(text: string): bigint {
   const trimmed = text.trim();
-  const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
-  const value = Date.parse(hasOffset ? trimmed : `${trimmed}Z`);
-  if (!Number.isFinite(value)) throw new GpxReadError(`Unreadable time: "${text}"`);
-  return value;
+  const fraction = /:\d{1,2}\.(\d+)/.exec(trimmed)?.[1] ?? "";
+  const whole = fraction ? trimmed.replace(`.${fraction}`, "") : trimmed;
+  const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(whole);
+  const seconds = Date.parse(hasOffset ? whole : `${whole}Z`);
+  if (!Number.isFinite(seconds)) throw new GpxReadError(`Unreadable time: "${text}"`);
+  return BigInt(seconds) * 1000n + BigInt(fraction.slice(0, 6).padEnd(6, "0"));
+}
+
+/** The milliseconds and the microseconds beyond them (0 to 999), also before 1970. */
+function splitTime(time: bigint): [number, number] {
+  const beyond = ((time % 1000n) + 1000n) % 1000n;
+  return [Number((time - beyond) / 1000n), Number(beyond)];
+}
+
+/** For the display format, which shows milliseconds. */
+export const timeMs = (time: bigint): number => splitTime(time)[0];
+
+/** Every digit read, such as 2026-01-31T08:30:00.000500Z. */
+export function exactTime(time: bigint): string {
+  const [ms, beyond] = splitTime(time);
+  return new Date(ms).toISOString().replace("Z", `${String(beyond).padStart(3, "0")}Z`);
 }
 
 function point(element: Element): GeoPoint {

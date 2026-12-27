@@ -3,7 +3,7 @@
 // Read from the two documents alone, never from the API. Positions, elevations and times
 // of track points are R3; GPX 1.0 speed, course and private elements are R17.
 import { describe, firstDifference } from "./gpx10";
-import { parseTime } from "./gpx";
+import { exactTime, parseTime } from "./gpx";
 import { BATCH, Steps, runNow } from "./steps";
 
 const GPX10 = "http://www.topografix.com/GPX/1/0";
@@ -31,7 +31,7 @@ const trimmed = (el: Element | undefined) => (el?.textContent ?? "").trim();
 function normal(name: string, value: string): string {
   if (NUMERIC.has(name) && Number.isFinite(Number(value))) return String(Number(value));
   if (name === "time") {
-    try { return new Date(parseTime(value)).toISOString(); } catch { return value; }
+    try { return exactTime(parseTime(value)); } catch { return value; }
   }
   return value;
 }

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { AnalyzeResponse } from "../api/client";
 import { Check, estimate, importChecks, reviewChecks } from "./checks";
 import { distance3d, horizontalDistance, interpolate } from "./geo";
-import { GpxReadError, parseGpx } from "./gpx";
+import { GpxReadError, exactTime, parseGpx, parseTime, timeMs } from "./gpx";
 import { ExpectedMarker, countDistanceMarkers, distanceMarkerRange, expectedMarkers, markerDecimals, markerLabel, sourceFacts } from "./measure";
 import { sha256Fallback, sha256Hex } from "./sha256";
 
@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(23);
+    expect(FIXTURES.length).toBe(24);
   });
 
   for (const f of FIXTURES) {
@@ -263,6 +263,26 @@ describe("tampered output fails the check that guards it", () => {
     expect(failed(review(f, withPlace, { geocoding: { resolved: 1, unresolved: 0, skipped: 0 } }).checks)).toEqual([]);
   });
 
+  it("a time off by one microsecond fails, in the output and in the analysis", () => {
+    const f = fixture("microsecond_times");
+    const shifted = (parent: string) => mutate(d => {
+      const time = inside(d, parent, "time")[0];
+      time.textContent = exactTime(parseTime(time.textContent as string) + 1n);
+    }, "microsecond_times");
+    expect(failed(review(f, shifted("trkpt")).checks)).toEqual(["R3"]);
+    expect(failed(review(f, shifted("wpt")).checks)).toEqual(["R5"]);
+
+    const facts = sourceFacts(parseGpx(f.source));
+    const time = f.analysis.time as NonNullable<AnalyzeResponse["time"]>;
+    const i9 = (change: Partial<typeof time>) =>
+      importChecks({ ...f.analysis, time: { ...time, ...change } }, facts).find(c => c.id === "I9") as Check;
+    expect(i9({ backward_steps: 1 }).status).toBe("fail");
+    const first = i9({ first: "2026-01-01T10:00:00.000501Z" });
+    expect(first.status).toBe("fail");
+    expect(first.expected).toContain("10:00:00.000500Z"); // the exact values show the difference
+    expect(first.actual).toContain("10:00:00.000501Z");
+  });
+
   it("server analysis that disagrees with the file fails the import checks", () => {
     const f = fixture("gaps");
     const facts = sourceFacts(parseGpx(f.source));
@@ -360,6 +380,9 @@ describe("arithmetic", () => {
   }
 });
 
+/** Microseconds of a UTC date, as the browser reads them. */
+const utc = (...parts: Parameters<typeof Date.UTC>) => BigInt(Date.UTC(...parts)) * 1000n;
+
 describe("GPX reading outliers", () => {
   it("reads signs, exponents, padding, GPX 1.0 and CDATA", () => {
     const f = fixture("high_precision");
@@ -375,15 +398,35 @@ describe("GPX reading outliers", () => {
   it("reads times with Z, offsets, fractions and no offset (UTC)", () => {
     const times = parseGpx(fixture("times").source).tracks[0][0].map(p => p.time);
     expect(times).toEqual([
-      Date.UTC(2026, 0, 1, 10, 0, 0, 250), Date.UTC(2026, 0, 1, 10, 0, 5), null,
-      Date.UTC(2026, 0, 1, 10, 0, 3), Date.UTC(2026, 0, 1, 10, 0, 10),
+      utc(2026, 0, 1, 10, 0, 0, 250), utc(2026, 0, 1, 10, 0, 5), null,
+      utc(2026, 0, 1, 10, 0, 3), utc(2026, 0, 1, 10, 0, 10),
     ]);
+  });
+
+  it("reads times to the microsecond, in every year the API accepts", () => {
+    const base = utc(2026, 0, 1, 10, 0, 0);
+    expect(parseTime("2026-01-01T10:00:00.0005Z")).toBe(base + 500n);
+    expect(parseTime("2026-01-01T12:00:00.000199+02:00")).toBe(base + 199n);
+    expect(parseTime(" 2026-01-01T10:00:00.5 ")).toBe(base + 500_000n);
+    expect(parseTime("2026-01-01T10:00:00.9999999Z")).toBe(base + 999_999n); // cut, not rounded
+    for (const text of ["0001-01-01T00:00:00.000001Z", "1969-12-31T23:59:59.999999Z", "9999-12-31T23:59:59.999999Z"]) {
+      expect(exactTime(parseTime(text))).toBe(text);
+    }
+    expect(parseTime("1969-12-31T23:59:59.999999Z")).toBe(-1n);
+    expect(timeMs(-1n)).toBe(-1); // 23:59:59.999, not 00:00:00
+    for (const bad of ["noon", "2026-13-01T10:00:00.5Z", "2026-01-01T10:00:00.Z"]) expect(() => parseTime(bad)).toThrow(GpxReadError);
+  });
+
+  it("counts steps backwards of less than a millisecond, as the API does", () => {
+    const f = fixture("microsecond_times");
+    expect(sourceFacts(parseGpx(f.source)).times?.backwardSteps).toBe(2);
+    expect(f.analysis.time?.backward_steps).toBe(2);
   });
 
   it("reads an empty element as no value", () => {
     const { tracks, waypoints } = parseGpx(fixture("empty_elements").source);
     const pts = tracks[0][0];
-    expect(pts.map(p => p.time)).toEqual([null, null, null, Date.UTC(2026, 0, 1, 8, 0, 3), null, null]);
+    expect(pts.map(p => p.time)).toEqual([null, null, null, utc(2026, 0, 1, 8, 0, 3), null, null]);
     expect(pts.map(p => p.ele)).toEqual([100, 101, null, 103, 104, 105]);
     expect(waypoints.map(w => [w.ele, w.name, w.desc])).toEqual([[null, null, "No name"], [null, "No description", null]]);
   });

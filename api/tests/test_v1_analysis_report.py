@@ -137,6 +137,16 @@ def test_times_are_utc_and_backward_steps_counted():
     assert analyze(battery.case_two_points())['time'] is None
 
 
+def test_backward_steps_below_a_millisecond_are_counted():
+    """The times are read to the microsecond; further digits are cut, not rounded."""
+    assert analyze(battery.case_microsecond_times())['time'] == {
+        'points_with_time': 7,
+        'first': '2026-01-01T10:00:00.000500Z',
+        'last': '2026-01-01T10:00:01.000001Z',
+        'backward_steps': 2,
+    }
+
+
 def test_source_waypoints_counted():
     assert analyze(battery.case_source_waypoints())['source_waypoints'] == 2
 
