@@ -2,7 +2,7 @@
 // A failed check blocks the next step; "na" means the data does not exist in the file.
 import type { AnalyzeResponse, GeocodingSummary } from "../api/client";
 import { GeoPoint, Method, MethodChoice, horizontalDistance, resolveMethod } from "./geo";
-import { ParsedGpx, TrackPoint, Waypoint, parseTime, parseXml, readGpx, segmentsOf } from "./gpx";
+import { ParsedGpx, TrackPoint, Waypoint, exactTime, parseTime, parseXml, readGpx, segmentsOf, timeMs } from "./gpx";
 import { carriedInOutput, expectedFromGpx10, firstDifference } from "./gpx10";
 import { compareContent } from "./content";
 import { ExpectedMarker, SourceFacts, TrackMeasure, distanceMarkerRange, expectedMarkers, measureTrack } from "./measure";
@@ -104,9 +104,9 @@ export function importChecks(report: AnalyzeResponse, facts: SourceFacts): Check
         parseTime(t.first) === ft.first && parseTime(t.last) === ft.last;
     }
     checks.push(check("I9", "Timestamps (count, first, last, backward steps)", ok,
-      ft ? `${ft.count}, ${fmtTime(ft.first)}, ${fmtTime(ft.last)}, ${ft.backwardSteps} backward` : "none",
-      t ? `${t.points_with_time}, ${fmtTime(parseTime(t.first))}, ${fmtTime(parseTime(t.last))}, ${t.backward_steps} backward` : "none",
-      [ft ? `${new Date(ft.first).toISOString()}, ${new Date(ft.last).toISOString()}` : "none", t ? `${t.first}, ${t.last}` : "none"]));
+      ft ? `${ft.count}, ${fmtTime(timeMs(ft.first))}, ${fmtTime(timeMs(ft.last))}, ${ft.backwardSteps} backward` : "none",
+      t ? `${t.points_with_time}, ${fmtTime(timeMs(parseTime(t.first)))}, ${fmtTime(timeMs(parseTime(t.last)))}, ${t.backward_steps} backward` : "none",
+      [ft ? `${exactTime(ft.first)}, ${exactTime(ft.last)}` : "none", t ? `${t.first}, ${t.last}` : "none"]));
   }
 
   checks.push(check("I10", "Segment gaps", report.distance.gap_count === facts.haversine.gapCount,
