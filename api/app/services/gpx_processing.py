@@ -739,7 +739,7 @@ def create_waypoint(latitude, longitude, elevation, name: str, description: str)
 
 
 def marker_decimals(step_size: float) -> int:
-    """Decimals needed to write every multiple of ``step_size`` exactly (0 for whole km)."""
+    """Decimals needed to write every multiple of ``step_size`` (0 for whole km), at most 6."""
     for decimals in range(7):
         scaled = step_size * 10**decimals
         if abs(scaled - round(scaled)) < 1e-6:
@@ -748,12 +748,15 @@ def marker_decimals(step_size: float) -> int:
 
 
 def marker_label(distance_km: float, decimals: int, prefix: str) -> tuple[str, str]:
-    """Name and description of a distance marker: KM001 for whole km, KM000.5 otherwise."""
-    if decimals == 0:
-        whole = round(distance_km)
-        return f'{prefix}_KM{whole:03d}', f'{whole} km Marker'
-    text = f'{distance_km:0{4 + decimals}.{decimals}f}'
-    return f'{prefix}_KM{text}', f'{distance_km:.{decimals}f} km Marker'
+    """Name and description of a distance marker: KM001 for whole km, KM000.5 otherwise.
+
+    An exact half in the last decimal rounds up, as the browser check does: 0.0078125 km
+    is 0.007813. ``round`` and float formatting would round it to the even digit, 0.007812.
+    """
+    unit = decimal.Decimal(1).scaleb(-decimals)
+    text = str(decimal.Decimal(distance_km).quantize(unit, rounding=decimal.ROUND_HALF_UP))
+    width = 4 + decimals if decimals else 3
+    return f'{prefix}_KM{text.zfill(width)}', f'{text} km Marker'
 
 
 def intermediate_position(lat1: float, lon1: float, lat2: float, lon2: float,

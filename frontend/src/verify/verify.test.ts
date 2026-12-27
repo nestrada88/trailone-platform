@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(24);
+    expect(FIXTURES.length).toBe(25);
   });
 
   for (const f of FIXTURES) {
@@ -244,6 +244,13 @@ describe("tampered output fails the check that guards it", () => {
     expect(r18?.actual).toContain("speed (1)");
   });
 
+  it("a marker name one unit off in its last decimal fails", () => {
+    const rename = (d: Document) => {
+      named(d, "BAT_KM000.007813").getElementsByTagNameNS("*", "name")[0].textContent = "BAT_KM000.007812";
+    };
+    expect(failed(review(fixture("half_step"), mutate(rename, "half_step")).checks)).toContain("R9");
+  });
+
   it("a marker moved 0.4 m stays within tolerance", () => {
     expect(failed(review(fixture(BASE), mutate(d => metresNorth(named(d, "BAT_KM000.50"), 0.4))).checks)).toEqual([]);
   });
@@ -357,6 +364,9 @@ describe("arithmetic", () => {
     expect(markerLabel(120, 0, "ABC").name).toBe("ABC_KM120");
     expect(markerLabel(0.5, 1, "ABC")).toEqual({ name: "ABC_KM000.5", desc: "0.5 km Marker" });
     expect(markerLabel(0.30000000000000004, 1, "ABC").name).toBe("ABC_KM000.3");
+    // An exact half in the last decimal rounds up on both sides.
+    expect(markerLabel(0.0078125, 6, "ABC")).toEqual({ name: "ABC_KM000.007813", desc: "0.007813 km Marker" });
+    expect(markerLabel(0.0234375, 6, "ABC").name).toBe("ABC_KM000.023438");
   });
 
   it("agrees with GeographicLib reference values", () => {
