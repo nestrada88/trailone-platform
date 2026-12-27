@@ -305,3 +305,46 @@ def case_small_numbers() -> bytes:
 
 
 CASES['small_numbers'] = case_small_numbers
+
+
+def _unqualified(name: str) -> str:
+    """An element without a namespace, nested and nesting, as some programs write their data."""
+    return f'<{name} xmlns="" k="1"><part>{name}</part><x:q><part>in x</part></x:q></{name}>'
+
+
+def case_unusual_elements() -> bytes:
+    """GPX 1.1 details that are empty, incomplete or without a namespace, at every level."""
+    def extensions(name: str) -> str:
+        return f'<extensions>{_unqualified(name)}<x:next>{name}</x:next></extensions>'
+
+    empty = '<link href=""/>'
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="battery" xmlns="{NS11}" xmlns:x="urn:x">
+<metadata><name>Unusual</name><author><name>Ana</name><email id="ana@home"/>{empty}</author>{empty}{extensions("meta")}</metadata>
+<wpt lat="12.0005" lon="-86.0"><name>Spring</name>{empty}{extensions("w")}</wpt>
+<rte><name>R</name>{empty}{extensions("r")}<rtept lat="12.0" lon="-86.0">{empty}{extensions("rp")}</rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>T</name>{empty}{extensions("t")}<trkseg>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele><link/>{extensions("p")}</trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele><extensions><inherited>GPX</inherited><none xmlns=""><back xmlns="{NS11}">GPX</back></none></extensions></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele></trkpt>
+{extensions("s")}</trkseg></trk>
+{extensions("root")}</gpx>'''.encode()
+
+
+CASES['unusual_elements'] = case_unusual_elements
+
+
+def case_gpx10_no_namespace() -> bytes:
+    """GPX 1.0 private elements without a namespace, at every level."""
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.0" creator="battery" xmlns="{NS10}" xmlns:x="urn:x">{_unqualified("root")}
+<wpt lat="12.0005" lon="-86.0"><name>Spring</name>{_unqualified("w")}</wpt>
+<rte><name>R</name>{_unqualified("r")}<rtept lat="12.0" lon="-86.0">{_unqualified("rp")}</rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>T</name>{_unqualified("t")}<trkseg>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele>{_unqualified("p")}<speed>1.5</speed></trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele></trkpt>
+{_unqualified("s")}</trkseg></trk></gpx>'''.encode()
+
+
+CASES['gpx10_no_namespace'] = case_gpx10_no_namespace

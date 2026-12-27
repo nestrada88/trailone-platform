@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(25);
+    expect(FIXTURES.length).toBe(27);
   });
 
   for (const f of FIXTURES) {
@@ -207,6 +207,51 @@ describe("tampered output fails the check that guards it", () => {
       expect(failed(review(fixture("rich"), mutate(transform, "rich")).checks)).toEqual([id]);
     });
   }
+
+  // Empty, incomplete and unqualified details: what the export used to do to them, and other losses.
+  const NS11 = "http://www.topografix.com/GPX/1/1";
+  const requalify = (el: Element) => {
+    const copy = el.ownerDocument.createElementNS(NS11, el.localName);
+    Array.from(el.attributes).filter(a => a.name !== "xmlns").forEach(a => copy.setAttribute(a.name, a.value));
+    copy.append(...Array.from(el.childNodes));
+    el.replaceWith(copy);
+  };
+  const unqualified = (d: Document, name: string) => d.getElementsByTagNameNS(null, name)[0];
+  const unusual: [string, string, (doc: Document) => void][] = [
+    ["\"None\" as the email domain", "R19", d => { all(d, "email")[0].setAttribute("domain", "None"); }],
+    ["email split at the wrong @", "R19", d => { all(d, "email")[0].setAttribute("id", "ana"); all(d, "email")[0].setAttribute("domain", "home@"); }],
+    ["empty author link dropped", "R19", d => drop(inside(d, "author", "link")[0])],
+    ["empty file link dropped", "R19", d => drop(inside(d, "metadata", "link")[0])],
+    ["empty waypoint link dropped", "R5", d => drop(inside(d, "wpt", "link")[0])],
+    ["empty route link dropped", "R4", d => drop(inside(d, "rte", "link")[0])],
+    ["empty track point link dropped", "R18", d => drop(inside(d, "trkpt", "link")[0])],
+    ["metadata extension moved to the GPX namespace", "R19", d => requalify(unqualified(d, "meta"))],
+    ["file extension moved to the GPX namespace", "R19", d => requalify(unqualified(d, "root"))],
+    ["waypoint extension moved to the GPX namespace", "R5", d => requalify(unqualified(d, "w"))],
+    ["route point extension moved to the GPX namespace", "R4", d => requalify(unqualified(d, "rp"))],
+    ["track point extension moved to the GPX namespace", "R18", d => requalify(unqualified(d, "p"))],
+    ["nested element moved to the GPX namespace", "R18", d => requalify(unqualified(d, "p").getElementsByTagNameNS(null, "part")[1])],
+  ];
+  for (const [what, id, transform] of unusual) {
+    it(`unusual GPX 1.1: ${what} → ${id}`, () => {
+      expect(failed(review(fixture("unusual_elements"), mutate(transform, "unusual_elements")).checks)).toEqual([id]);
+    });
+  }
+
+  it("an email id and domain joined differently → R19", () => {
+    const f = fixture("rich");
+    const source = f.source.replace('id="ana" domain="example.com"', 'id="a@b" domain="c"');
+    const output = (id: string, domain: string) => f.output.replace('id="ana" domain="example.com"', `id="${id}" domain="${domain}"`);
+    const ids = (text: string) => failed(review(f, text, { sourceText: source }).checks);
+    expect(source).not.toBe(f.source);
+    expect(ids(output("a@b", "c"))).toEqual([]);
+    expect(ids(output("a", "b@c"))).toEqual(["R19"]);
+  });
+
+  it("GPX 1.0: a private element moved to the GPX namespace → R17", () => {
+    const output = mutate(d => requalify(unqualified(d, "p")), "gpx10_no_namespace");
+    expect(failed(review(fixture("gpx10_no_namespace"), output).checks)).toEqual(["R17"]);
+  });
 
   it("the count of distance markers comes from the browser's own distance", () => {
     // The API reports a total 0.009 % too long, inside the total's tolerance, and places one

@@ -11,7 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, NamedTuple, Optional, Sequence
 from xml.sax.saxutils import escape
 from xml.parsers import expat
 
@@ -106,6 +106,57 @@ for _numbered_class in (
     for _field in (*_numbered_class.gpx_10_fields, *_numbered_class.gpx_11_fields):
         if getattr(_field, 'type_converter', None) in (gpxpy.gpxfield.FLOAT_TYPE, gpxpy.gpxfield.INT_TYPE):
             _field.type_converter = _PlainNumber(_field.type_converter)
+
+
+class _LinkAddress(gpxpy.gpxfield.GPXField):
+    """A link's href: '' for a <link> without an address, None only where there is no <link>.
+
+    gpxpy gives None for both, so a link with neither address nor text was lost.
+    """
+
+    def from_xml(self, node, version: str) -> str | None:
+        # Without a <link>, gpxpy passes the element that could have held one.
+        return (node.get('href') or '') if node is not None and node.tag == 'link' else None
+
+
+class _Email(NamedTuple):
+    """The two attributes of a GPX 1.1 <email>; '' for one the file does not have."""
+
+    id: str
+    domain: str
+
+
+class _AuthorEmail(gpxpy.gpxfield.GPXEmailField):
+    """The author's email with its two parts kept apart.
+
+    gpxpy joins them with '@': it writes "None" for a missing part, and splits an id that
+    holds an '@' in the wrong place. Both attributes are always written, because GPX 1.1
+    requires them, and escaped, which gpxpy does not do.
+    """
+
+    def from_xml(self, node, version: str) -> _Email | None:
+        email = node.find(self.tag)
+        return None if email is None else _Email(email.get('id') or '', email.get('domain') or '')
+
+    def to_xml(self, value, version: str, nsmap=None, prettyprint: bool = True, indent: str = '') -> str:
+        if not value:
+            return ''
+        if not isinstance(value, _Email):  # GPX 1.0 text; without an '@' the domain is unknown
+            name, at, domain = value.partition('@')
+            value = _Email(name, domain if at else 'unknown')
+        name, domain = (escape(part, {'"': '&quot;'}) for part in value)
+        return f'\n{indent}<{self.tag} id="{name}" domain="{domain}" />'
+
+
+for _linked_class in (
+    gpxpy.gpx.GPX, gpxpy.gpx.GPXWaypoint, gpxpy.gpx.GPXRoutePoint, gpxpy.gpx.GPXTrackPoint,
+    gpxpy.gpx.GPXRoute, gpxpy.gpx.GPXTrack,
+):
+    for _index, _field in enumerate(_linked_class.gpx_11_fields):
+        if getattr(_field, 'attribute', None) == 'href':
+            _linked_class.gpx_11_fields[_index] = _LinkAddress(_field.name, attribute='href')
+        elif isinstance(_field, gpxpy.gpxfield.GPXEmailField):
+            _linked_class.gpx_11_fields[_index] = _AuthorEmail(_field.name, _field.tag)
 
 
 def require_gpx_extension(filename: str | None) -> None:
@@ -222,7 +273,8 @@ class SourceGPX(gpxpy.gpx.GPX):
 
 def parse_gpx_bytes(content: bytes):
     try:
-        parser = gpxpy.parser.GPXParser(content.decode('utf-8'))
+        text = content.decode('utf-8')
+        parser = gpxpy.parser.GPXParser(text)
         parser.gpx = SourceGPX()
         gpx = parser.parse(_missing_version(content))
     except UnicodeDecodeError as exc:
@@ -231,7 +283,10 @@ def parse_gpx_bytes(content: bytes):
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
     if gpx.version == '1.0':
         carry_gpx10_fields(gpx, content)
-    gpx.source_links = {} if gpx.version == '1.0' else read_repeated_links(gpx, content)
+        gpx.source_links = {}
+    else:
+        gpx.source_links = read_repeated_links(gpx, content)
+        read_unqualified_extensions(gpx, text)
     return gpx
 
 
@@ -314,6 +369,69 @@ def read_repeated_links(gpx, content: bytes) -> dict[tuple[str, int], list[ET.El
     return found
 
 
+# Where each element that may hold <extensions> stands.
+_EXTENSION_PATHS = {
+    'gpx': (), 'metadata': ('gpx',), 'wpt': ('gpx',), 'rte': ('gpx',), 'trk': ('gpx',),
+    'rtept': ('gpx', 'rte'), 'trkseg': ('gpx', 'trk'), 'trkpt': ('gpx', 'trk', 'trkseg'),
+}
+_NO_DEFAULT_NAMESPACE = re.compile(r"""\sxmlns\s*=\s*(?:""|'')""")
+
+
+def read_unqualified_extensions(gpx, text: str) -> None:
+    """Read the extensions again where some of their elements may have no namespace.
+
+    gpxpy removes the file's default namespace before it parses, so an element in the GPX
+    namespace and one in none look the same, and both were exported as GPX elements. Only
+    a file that writes xmlns="", or whose root has no namespace, can hold the second kind.
+    The file is streamed once; point elements are cleared as they are read.
+    """
+    root_ns = _local(next(ET.iterparse(io.StringIO(text), events=('start',)))[1].tag)[0]
+    if root_ns and not _NO_DEFAULT_NAMESPACE.search(text):
+        return
+    found: dict[str, list[list[ET.Element]]] = {kind: [] for kind in _EXTENSION_PATHS}
+    stack: list[str] = []
+    for event, item in ET.iterparse(io.StringIO(text), events=('start', 'end')):
+        ns, name = _local(item.tag)
+        if event == 'start':
+            stack.append(name if ns == root_ns else '')
+            continue
+        kind = stack.pop()
+        if _EXTENSION_PATHS.get(kind) != tuple(stack) or (kind == 'metadata' and found[kind]):
+            continue  # not a GPX element there, or a second <metadata>: gpxpy reads the first
+        # Like gpxpy, the first <extensions>, which may itself have no namespace.
+        block = next((child for child in item if _local(child.tag) in ((root_ns, 'extensions'), ('', 'extensions'))), ())
+        found[kind].append(list(block))
+        if kind in ('wpt', 'rtept', 'trkpt'):
+            item.clear()
+
+    targets = {**_gpx_objects(gpx), 'gpx': [gpx]}
+    for kind, blocks in found.items():
+        if kind != 'metadata' and len(blocks) != len(targets[kind]):
+            raise GPXProcessingError(
+                f'GPX <{kind}> elements could not be matched to keep their extensions '
+                f'({len(blocks)} in the file, {len(targets[kind])} parsed).'
+            )
+        for target, block in zip(targets[kind], blocks):  # noqa: B905 - metadata may be absent
+            _keep_namespaces(block)
+            setattr(target, 'metadata_extensions' if kind == 'metadata' else 'extensions', block)
+
+
+def _keep_namespaces(elements: Iterable[ET.Element]) -> None:
+    """Write xmlns="" on extension elements without a namespace, and the GPX one again inside them.
+
+    ElementTree writes both kinds without a prefix, and the export's default namespace is
+    GPX 1.1, so an element without a namespace would be read back as a GPX element.
+    """
+    pending = [(element, GPX11_NS) for element in elements]  # with the default namespace around it
+    while pending:
+        element, default = pending.pop()
+        ns = _local(element.tag)[0]
+        if ns in ('', GPX11_NS) and ns != default:
+            element.set('xmlns', ns)
+            default = ns
+        pending.extend((child, default) for child in element)
+
+
 def _gpx11_link(source: ET.Element) -> ET.Element:
     values = {_local(child.tag)[1]: child.text for child in source}
     return _make_link(source.get('href'), values.get('text'), values.get('type'))
@@ -326,6 +444,11 @@ def _make_link(href, text, link_type) -> ET.Element:
             ET.SubElement(link, f'{{{GPX11_NS}}}{tag}').text = value.strip()
     link.tail = '\n'
     return link
+
+
+def _has_link(*values: str | None) -> bool:
+    """An empty address still is a link (see _LinkAddress)."""
+    return any(value is not None for value in values)
 
 
 def serialize_source(gpx) -> ET.Element:
@@ -351,7 +474,7 @@ def serialize_source(gpx) -> ET.Element:
 
     try:
         author_link = take(gpx, 'author_link', 'author_link_text', 'author_link_type')
-        for name in ('creator', 'copyright_author', 'author_email'):
+        for name in ('creator', 'copyright_author'):
             value = take(gpx, name)[0]
             setattr(gpx, name, escape(value, {'"': '&quot;'}) if value else value)
         root_extensions, extensions['metadata', 0] = take(gpx, 'extensions', 'metadata_extensions')
@@ -359,7 +482,7 @@ def serialize_source(gpx) -> ET.Element:
             for index, target in enumerate(targets):
                 if kind != 'metadata' and target.extensions:
                     extensions[kind, index] = take(target, 'extensions')[0]
-                if kind != 'trkseg' and any((target.link, target.link_text, target.link_type)):
+                if kind != 'trkseg' and _has_link(target.link, target.link_text, target.link_type):
                     links[kind, index] = [_make_link(*take(target, 'link', 'link_text', 'link_type'))]
         links.update(source_links)
         root = ET.fromstring(gpx.to_xml(version='1.1').encode('utf-8'))
@@ -380,10 +503,10 @@ def serialize_source(gpx) -> ET.Element:
         element.insert(len(element) if following is None else list(element).index(following), block)
 
     metadata = root.find(q('metadata'))
-    if metadata is None and (links.get(('metadata', 0)) or extensions['metadata', 0] or any(author_link)):
+    if metadata is None and (links.get(('metadata', 0)) or extensions['metadata', 0] or _has_link(*author_link)):
         metadata = ET.Element(q('metadata'))
         root.insert(0, metadata)
-    if any(author_link):
+    if _has_link(*author_link):
         author = metadata.find(q('author'))
         if author is None:
             author = ET.Element(q('author'))
@@ -524,10 +647,12 @@ def carry_gpx10_fields(gpx, content: bytes) -> None:
                         element.text = value
                         private.append(element)
                 used.add(GPX10_NS)
+            _keep_namespaces(private)
             target.extensions.extend(private)
             used.update(_local(e.tag)[0] for e in private)
     for kind in _GPX10_CONTAINERS:
         for target, private in zip(targets[kind], containers[kind], strict=True):
+            _keep_namespaces(private)
             target.extensions.extend(private)
             used.update(_local(e.tag)[0] for e in private)
 
