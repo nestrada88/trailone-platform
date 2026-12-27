@@ -1,7 +1,7 @@
 // F2: a response for a file that is no longer selected must never be shown or exported.
 // Step verification: import checks, the estimate and review checks gate each step.
 // Source, analysis and output are real API data (scripts/gen_verify_fixtures.py).
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuidedGPXWorkflow from "./GuidedGPXWorkflow";
 import fixture from "../verify/__fixtures__/two_points.json";
@@ -29,7 +29,11 @@ function chooseFile(name: string) {
 
 async function settle(index: number, response: Response) {
   await act(async () => { pending[index].resolve(response); await new Promise(r => setTimeout(r, 0)); });
+  await checked();
 }
+
+/** The review checks run in slices after the response; wait until they end. */
+const checked = () => waitFor(() => expect(screen.queryByRole("button", { name: /Checking…/ })).toBeNull());
 
 function analysisResponse() {
   return new Response(JSON.stringify(ANALYSIS), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -176,6 +180,7 @@ describe("GuidedGPXWorkflow request/file consistency", () => {
       close();
       await new Promise(r => setTimeout(r, 0));
     });
+    await checked();
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("button", { name: /Proceed to export/ })).toBeTruthy();
     expect(screen.getByText(/Reverse geocoding: 4 place name\(s\) added/)).toBeTruthy();
@@ -229,6 +234,29 @@ describe("GuidedGPXWorkflow step verification", () => {
     fireEvent.mouseEnter(screen.getByText("BAT_KM000.25").closest("tr") as HTMLElement);
     expect(document.querySelectorAll("circle.route-marker.is-selected").length).toBe(2);
     expect((screen.getByRole("checkbox", { name: /I have reviewed/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("says that it is checking, and stays locked, until the review checks end", async () => {
+    render(<GuidedGPXWorkflow />);
+    chooseFile("a.gpx");
+    fireEvent.click(screen.getByRole("button", { name: "Validate GPX" }));
+    await settle(0, analysisResponse());
+    configure();
+    fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate waypoints" }));
+    await act(async () => { pending[1].resolve(outputResponse()); await new Promise(r => setTimeout(r, 0)); });
+    expect((screen.getByRole("button", { name: /Checking…/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Back/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("Checking the generated file against the source");
+    await checked();
+    expect(screen.getByRole("status").textContent).toMatch(/GPX generated and verified/);
+  });
+
+  it("reports an output that is not GPX, and can generate again", async () => {
+    OUTPUT = "<html/>";
+    await toReview();
+    expect(screen.getByRole("alert").textContent).toContain("The document is not GPX XML.");
+    expect((screen.getByRole("button", { name: /Generate waypoints/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("blocks confirmation and export when the output was altered", async () => {

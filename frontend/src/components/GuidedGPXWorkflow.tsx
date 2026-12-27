@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AnalyzeResponse, DistanceMethod, GEOCODING_NOTICE, GenerationProgress, GeocodingSummary, MAX_UPLOAD_BYTES, analyzeGpx, describeGeocoding, generateWaypoints, readFileText } from "../api/client";
-import { Check, ReviewResult, allPass, estimate, importChecks, reviewChecks, summarize } from "../verify/checks";
+import { Check, ReviewResult, allPass, estimate, importChecks, reviewSteps, summarize } from "../verify/checks";
 import { ParsedGpx, parseGpx } from "../verify/gpx";
 import { SourceFacts, sourceFacts } from "../verify/measure";
 import { sha256Hex } from "../verify/sha256";
+import { runInSlices, shown } from "../verify/steps";
 import CheckList, { KeepDates } from "./CheckList";
 import { fmtCoord, fmtDistance, fmtElevation, fmtTime } from "../format";
 import RouteViews from "./RouteViews";
-import { resolveMethod } from "../verify/geo";
 import type { ExpectedMarker } from "../verify/measure";
 
 type Stage = 0 | 1 | 2 | 3 | 4;
@@ -79,6 +79,8 @@ export default function GuidedGPXWorkflow() {
   // Reverse-geocoding progress (streamed by the API) and elapsed time while generating.
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  // The API has answered and the browser is checking the result.
+  const [checking, setChecking] = useState(false);
 
   // A new stage replaces the button that opened it, which would leave keyboard and
   // screen-reader users at the top of the page: move focus to the stage's heading.
@@ -112,14 +114,11 @@ export default function GuidedGPXWorkflow() {
   const reviewOk = output !== null && allPass(output.review.checks);
   // The views draw the generated file's own waypoints (position and elevation as written),
   // placed along the track at the distance the review verified for each name.
-  const drawn = useMemo((): ExpectedMarker[] => {
-    if (!output) return [];
-    const byName = new Map(output.review.expected.map(e => [e.name, e]));
-    return output.review.generated.flatMap(w => {
-      const e = byName.get((w.name ?? "").trim());
-      return e ? [{ ...e, lat: w.lat, lon: w.lon, ele: w.ele }] : [];
-    });
-  }, [output]);
+  const expectedByName = useMemo(() => new Map(output?.review.expected.map(e => [e.name, e])), [output]);
+  const drawn = useMemo((): ExpectedMarker[] => (output?.review.generated ?? []).flatMap(w => {
+    const e = expectedByName.get((w.name ?? "").trim());
+    return e ? [{ ...e, lat: w.lat, lon: w.lon, ele: w.ele }] : [];
+  }), [output, expectedByName]);
   const accessible: boolean[] = [true, analysis !== null && importOk, analysis !== null && importOk && configurationValid, output !== null, output !== null && reviewOk && confirmed];
 
   function clearFeedback() { setError(""); setNotice(""); }
@@ -181,18 +180,19 @@ export default function GuidedGPXWorkflow() {
     try {
       const response = await generateWaypoints(file, prefix, intervalNumber, method, reverseGeocode, onProgress);
       const outputText = await response.blob.text();
-      const outputGpx = parseGpx(outputText);
-      const review = reviewChecks({
-        source: source.parsed, output: outputGpx, report: analysis, prefix, stepKm: intervalNumber, method,
+      setChecking(true);
+      await shown();
+      const review = await runInSlices(reviewSteps({
+        source: source.parsed, report: analysis, prefix, stepKm: intervalNumber, method,
         headerCount: response.generatedCount === null ? null : Number(response.generatedCount),
         serverTotalM: response.totalDistanceM, serverMethod: response.distanceMethod,
         geocoding: response.geocoding, estimateTotal: plan.total,
         sourceText: source.text, outputText,
-      });
+      }));
       if (version !== fileVersion.current) return; // defensive: the file cannot change while busy today
       setOutput({
         blob: response.blob, filename: response.filename ?? "trailone_waypoints.gpx", count: review.generated.length,
-        trackPoints: outputGpx.tracks.flat(2).length, geocoding: response.geocoding, review,
+        trackPoints: review.trackPoints, geocoding: response.geocoding, review,
       });
       setStage(3); setMaxReached(3);
       const { passed, failed } = summarize(review.checks);
@@ -201,7 +201,7 @@ export default function GuidedGPXWorkflow() {
     } catch (cause) {
       if (version !== fileVersion.current) return;
       setError(cause instanceof Error ? cause.message : "Waypoint generation failed.");
-    } finally { window.clearInterval(timer); setProgress(null); setBusy(false); }
+    } finally { window.clearInterval(timer); setProgress(null); setChecking(false); setBusy(false); }
   }
 
   async function openExport() {
@@ -330,27 +330,28 @@ export default function GuidedGPXWorkflow() {
           <h3 className="section-title">GENERATION PARAMETERS</h3>
           <dl className="key-value"><div><dt>Input</dt><dd>{file?.name}</dd></div><div><dt>Prefix</dt><dd>{prefix}</dd></div><div><dt>Waypoint spacing</dt><dd>{intervalNumber.toLocaleString()} km</dd></div><div><dt>Method</dt><dd>{method === "auto" ? `auto (${plan.method})` : method}</dd></div><div><dt>Reverse geocoding</dt><dd>{reverseGeocode ? "On · online" : "Off"}</dd></div><div><dt>Original track points</dt><dd>{analysis.total_points.toLocaleString()}</dd></div><div><dt>Expected waypoints</dt><dd>{plan.total.toLocaleString()}</dd></div></dl>
           <p className="notice-band">No download will start at generation. The resulting file is verified, then inspected during the Review stage.{reverseGeocode ? " Reverse geocoding adds at least 1 second per waypoint." : ""}</p>
-          {busy && reverseGeocode && (
+          {checking && <p className="field-help" role="status">Checking the generated file against the source. A very large track can take several seconds.</p>}
+          {busy && !checking && reverseGeocode && (
             <div className="geocode-progress">
               <progress aria-label="Place names looked up" max={progress && progress.total > 0 ? progress.total : undefined} value={progress && progress.total > 0 ? progress.done : undefined} />
               <p className="field-help geocode-progress-text"><span aria-live="polite">{progress && progress.total > 0 ? `Looking up place names: ${progress.done} of ${progress.total}` : "Preparing waypoints…"}</span><span>{`Elapsed ${elapsedLabel(elapsed)}`}</span></p>
             </div>
           )}
-          <div className="button-row"><button className="secondary-button" onClick={() => navigate(1)} disabled={busy}>← Back</button><button className="primary-button" onClick={createOutput} disabled={busy}>{busy ? (reverseGeocode ? "Generating and geocoding…" : "Generating…") : "Generate waypoints"}<span aria-hidden="true">→</span></button></div>
+          <div className="button-row"><button className="secondary-button" onClick={() => navigate(1)} disabled={busy}>← Back</button><button className="primary-button" onClick={createOutput} disabled={busy}>{checking ? "Checking…" : busy ? (reverseGeocode ? "Generating and geocoding…" : "Generating…") : "Generate waypoints"}<span aria-hidden="true">→</span></button></div>
         </div>}
 
         {stage === 3 && output && <div className="stage-content">
           <div className="metric-grid"><div className="metric"><span>Generated waypoints</span><strong>{output.count.toLocaleString()}</strong><small>expected {output.review.expected.length.toLocaleString()}</small></div><div className="metric"><span>Original track points</span><strong>{analysis?.total_points.toLocaleString()}</strong><small>source file</small></div><div className="metric"><span>Output track points</span><strong>{output.trackPoints.toLocaleString()}</strong><small>compared point by point</small></div></div>
           {output.geocoding && <p className="field-help">Reverse geocoding: {describeGeocoding(output.geocoding)}.</p>}
           <CheckList title="REVIEW CHECKS / OUTPUT VS SOURCE" checks={output.review.checks} />
-          {source && analysis && <RouteViews source={source.parsed} method={resolveMethod(method, analysis.total_points)} markers={drawn} selected={selectedMarker} onSelect={setSelectedMarker} />}
+          {source && <RouteViews source={source.parsed} measure={output.review.measure} markers={drawn} selected={selectedMarker} onSelect={setSelectedMarker} />}
           <h3 className="section-title">GENERATED MARKERS</h3>
           <div className="check-table-wrap marker-table-scroll">
             <table className="check-table marker-table">
               <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Along track</th><th scope="col">Latitude, longitude</th><th scope="col">Elevation</th><th scope="col">Description</th></tr></thead>
               <tbody>{output.review.generated.map((w, index) => {
-                const expected = output.review.expected.find(e => e.name === (w.name ?? "").trim());
                 const name = (w.name ?? "").trim();
+                const expected = expectedByName.get(name);
                 return <tr key={`${index}-${w.name}`} className={selectedMarker === name ? "is-selected" : undefined} onMouseEnter={() => setSelectedMarker(name)} onMouseLeave={() => setSelectedMarker(null)}><td className="marker-index" data-label="#">{String(index + 1).padStart(2, "0")}</td><td data-label="Name">{w.name}</td><td data-label="Along track">{expected ? displayKm(expected.atM) : "—"}</td><td data-label="Latitude, longitude">{coordinate(w.lat, w.lon)}</td><td data-label="Elevation">{w.ele === null ? "—" : displayMeters(w.ele)}</td><td data-label="Description">{w.desc}</td></tr>;
               })}</tbody>
             </table>

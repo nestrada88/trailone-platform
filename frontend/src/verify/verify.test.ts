@@ -27,7 +27,7 @@ function review(f: Fixture, output = f.output, overrides: Partial<Parameters<typ
   const facts = sourceFacts(source);
   const est = estimate(f.analysis, facts, Number(f.step_km), f.method, false);
   return reviewChecks({
-    source, output: parseGpx(output), report: f.analysis, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method,
+    source, report: f.analysis, prefix: f.prefix, stepKm: Number(f.step_km), method: f.method,
     headerCount: Number(f.headers.waypoints_generated), serverTotalM: Number(f.headers.total_distance_m),
     serverMethod: f.headers.distance_method, geocoding: null, estimateTotal: est.total,
     sourceText: f.source, outputText: output, ...overrides,

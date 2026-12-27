@@ -3,6 +3,7 @@
 // elements anywhere, and <x:time> is not the point's time.
 // Values are read as written; nothing is rounded. An empty element has no value.
 import type { GeoPoint } from "./geo";
+import { BATCH, Steps, runNow } from "./steps";
 
 export interface TrackPoint extends GeoPoint {
   /** UTC milliseconds; a time without an offset is read as UTC (GPX 1.1 schema). */
@@ -63,20 +64,34 @@ function text(element: Element, name: string): string | null {
   return value.trim() ? value : null;
 }
 
+export function parseXml(source: string): Document {
+  return new DOMParser().parseFromString(source, "application/xml");
+}
+
 export function parseGpx(source: string): ParsedGpx {
-  const xml = new DOMParser().parseFromString(source, "application/xml");
+  return runNow(readGpx(parseXml(source)));
+}
+
+/** The document's plain model, in steps. */
+export function* readGpx(xml: Document): Steps<ParsedGpx> {
   const root = xml.documentElement;
   if (xml.getElementsByTagName("parsererror").length || !root || root.localName !== "gpx") {
     throw new GpxReadError("The document is not GPX XML.");
   }
-  const tracks = children(root, "trk").map(trk =>
-    children(trk, "trkseg").map(seg =>
-      children(seg, "trkpt").map(element => {
+  const tracks: TrackPoint[][][] = [];
+  for (const trk of children(root, "trk")) {
+    const segments: TrackPoint[][] = [];
+    for (const seg of children(trk, "trkseg")) {
+      const points: TrackPoint[] = [];
+      for (const element of children(seg, "trkpt")) {
         const time = text(element, "time");
-        return { ...point(element), time: time === null ? null : parseTime(time) };
-      })
-    )
-  );
+        points.push({ ...point(element), time: time === null ? null : parseTime(time) });
+        if (points.length % BATCH === 0) yield;
+      }
+      segments.push(points);
+    }
+    tracks.push(segments);
+  }
   const waypoints = children(root, "wpt").map(element => ({
     ...point(element),
     name: text(element, "name"),

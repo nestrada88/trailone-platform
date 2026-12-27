@@ -4,6 +4,7 @@
 // of track points are R3; GPX 1.0 speed, course and private elements are R17.
 import { describe, firstDifference } from "./gpx10";
 import { parseTime } from "./gpx";
+import { BATCH, Steps, runNow } from "./steps";
 
 const GPX10 = "http://www.topografix.com/GPX/1/0";
 
@@ -43,8 +44,8 @@ class Reader {
   /** Elements in the GPX namespace that GPX does not define there, by name, with their count. */
   readonly undefinedElements = new Map<string, number>();
 
-  constructor(text: string) {
-    this.root = new DOMParser().parseFromString(text, "application/xml").documentElement;
+  constructor(xml: Document) {
+    this.root = xml.documentElement;
     this.ns = this.root.namespaceURI;
   }
 
@@ -99,25 +100,31 @@ interface Content {
   track: Fields;
 }
 
-function contentOf(reader: Reader, waypointLimit: number, withExtensions: boolean): Content {
+function* contentOf(reader: Reader, waypointLimit: number, withExtensions: boolean): Steps<Content> {
   const content: Content = { routes: new Map(), waypoints: new Map(), track: new Map() };
   const put = (map: Fields, where: string, values: string[]) => { if (values.length) map.set(where, values); };
   const { root } = reader;
-  reader.own(root, "wpt").slice(0, waypointLimit).forEach((w, i) =>
-    put(content.waypoints, `waypoint ${i + 1}`, [...position(w), ...reader.fields(w, "wpt", [], withExtensions)]));
-  reader.own(root, "rte").forEach((r, i) => {
+  for (const [i, w] of reader.own(root, "wpt").slice(0, waypointLimit).entries()) {
+    put(content.waypoints, `waypoint ${i + 1}`, [...position(w), ...reader.fields(w, "wpt", [], withExtensions)]);
+    if (i % BATCH === 0) yield;
+  }
+  for (const [i, r] of reader.own(root, "rte").entries()) {
     put(content.routes, `route ${i + 1}`, reader.fields(r, "rte", [], withExtensions));
-    reader.own(r, "rtept").forEach((p, k) =>
-      put(content.routes, `route ${i + 1} point ${k + 1}`, [...position(p), ...reader.fields(p, "rtept", [], withExtensions)]));
-  });
-  reader.own(root, "trk").forEach((t, i) => {
+    for (const [k, p] of reader.own(r, "rtept").entries()) {
+      put(content.routes, `route ${i + 1} point ${k + 1}`, [...position(p), ...reader.fields(p, "rtept", [], withExtensions)]);
+      if (k % BATCH === 0) yield;
+    }
+  }
+  for (const [i, t] of reader.own(root, "trk").entries()) {
     put(content.track, `track ${i + 1}`, reader.fields(t, "trk", [], withExtensions));
-    reader.own(t, "trkseg").forEach((s, j) => {
+    for (const [j, s] of reader.own(t, "trkseg").entries()) {
       put(content.track, `track ${i + 1} segment ${j + 1}`, reader.fields(s, "trkseg", [], withExtensions));
-      reader.own(s, "trkpt").forEach((p, k) =>
-        put(content.track, `track ${i + 1} segment ${j + 1} point ${k + 1}`, reader.fields(p, "trkpt", ["ele", "time"], withExtensions)));
-    });
-  });
+      for (const [k, p] of reader.own(s, "trkpt").entries()) {
+        put(content.track, `track ${i + 1} segment ${j + 1} point ${k + 1}`, reader.fields(p, "trkpt", ["ele", "time"], withExtensions));
+        if (k % BATCH === 0) yield;
+      }
+    }
+  }
   return content;
 }
 
@@ -172,7 +179,7 @@ function metadataDifference(source: Metadata, output: Metadata): string | null {
   if (output.links.length > source.links.length + 1) return `links: ${output.links.length - source.links.length} added, at most 1 expected`;
   const keyword = source.keywords.find(k => !output.keywords.includes(k));
   if (keyword !== undefined) return `keyword "${keyword}" is missing`;
-  return firstDifference(new Map([["extensions", source.extensions]]), new Map([["extensions", output.extensions]]));
+  return runNow(firstDifference(new Map([["extensions", source.extensions]]), new Map([["extensions", output.extensions]])));
 }
 
 export interface ContentComparison {
@@ -188,15 +195,16 @@ export interface ContentComparison {
   undefinedElements: string[];
 }
 
-export function compareContent(sourceText: string, outputText: string, sourceWaypoints: number): ContentComparison {
-  const source = new Reader(sourceText), output = new Reader(outputText);
+export function* compareContent(sourceXml: Document, outputXml: Document, sourceWaypoints: number): Steps<ContentComparison> {
+  const source = new Reader(sourceXml), output = new Reader(outputXml);
   const withExtensions = !source.isGpx10; // GPX 1.0 has none; what the API moves there is R17
-  const a = contentOf(source, sourceWaypoints, withExtensions), b = contentOf(output, sourceWaypoints, withExtensions);
+  const a = yield* contentOf(source, sourceWaypoints, withExtensions);
+  const b = yield* contentOf(output, sourceWaypoints, withExtensions);
   const sm = metadataOf(source, withExtensions), om = metadataOf(output, withExtensions);
   return {
-    routes: firstDifference(a.routes, b.routes),
-    waypoints: firstDifference(a.waypoints, b.waypoints),
-    track: firstDifference(a.track, b.track),
+    routes: yield* firstDifference(a.routes, b.routes),
+    waypoints: yield* firstDifference(a.waypoints, b.waypoints),
+    track: yield* firstDifference(a.track, b.track),
     metadata: metadataDifference(sm, om),
     trackValues: [...a.track.values()].reduce((n, v) => n + v.length, 0),
     metadataValues: sm.values.size + sm.links.length + sm.keywords.length + sm.extensions.length,

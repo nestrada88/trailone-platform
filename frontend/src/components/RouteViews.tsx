@@ -2,9 +2,8 @@
 // attributes and CSS classes only: the content security policy forbids inline styles.
 // Everything drawn comes from the verified review data; nothing is fetched.
 import { useMemo } from "react";
-import { Method } from "../verify/geo";
 import { ParsedGpx, segmentsOf } from "../verify/gpx";
-import { ExpectedMarker, measureTrack } from "../verify/measure";
+import type { ExpectedMarker, TrackMeasure } from "../verify/measure";
 import { LabelCandidate, XY, decimate, fitProjection, niceBelow, niceTicks, placeLabels, profileRuns, simplifyPixels, svgPath } from "../verify/route";
 
 const PROFILE = { w: 800, h: 260, left: 56, right: 16, top: 16, bottom: 34 };
@@ -18,16 +17,16 @@ const kindClass = (m: ExpectedMarker) => `route-marker kind-${m.kind.toLowerCase
 
 export interface RouteViewsProps {
   source: ParsedGpx;
-  method: Method;
+  /** the source as the review measured it */
+  measure: TrackMeasure;
   markers: ExpectedMarker[];
   selected: string | null;
   onSelect: (name: string | null) => void;
 }
 
-export default function RouteViews({ source, method, markers, selected, onSelect }: RouteViewsProps) {
+export default function RouteViews({ source, measure, markers, selected, onSelect }: RouteViewsProps) {
   const data = useMemo(() => {
     const segments = segmentsOf(source);
-    const measure = measureTrack(segments, method);
     const total = measure.totalM;
     // profile
     const innerW = PROFILE.w - PROFILE.left - PROFILE.right, innerH = PROFILE.h - PROFILE.top - PROFILE.bottom;
@@ -41,14 +40,16 @@ export default function RouteViews({ source, method, markers, selected, onSelect
     const py = (y: number) => PROFILE.top + (1 - (y - yLo) / (yHi - yLo)) * innerH;
     // plot
     const projection = fitProjection(segments.flat(), PLOT.w, PLOT.h, PLOT.pad);
-    const lines = segments.map(segment => simplifyPixels(segment.map(p => projection.project(p))));
-    const gaps = segments.slice(1).map((segment, i) => [projection.project(segments[i][segments[i].length - 1]), projection.project(segment[0])]);
+    let from = 0;
+    const drawn = segments.map(segment => projection.points.slice(from, from += segment.length));
+    const lines = drawn.map(simplifyPixels);
+    const gaps = drawn.slice(1).map((line, i) => [drawn[i][drawn[i].length - 1], line[0]]);
     const scaleBarM = projection.scale > 0 ? niceBelow((PLOT.w * 0.2) / projection.scale) : 0;
     return {
       total, runs, px, py, xTicks: niceTicks(0, total, 6), yTicks: elevations.length ? niceTicks(yLo, yHi, 4) : [],
       projection, lines, gaps, scaleBarM, hasElevation: elevations.length > 0,
     };
-  }, [source, method]);
+  }, [source, measure]);
 
   const dense = markers.length > DENSE;
   const radius = (name: string) => (selected === name ? 6 : dense ? 2.5 : 4);
