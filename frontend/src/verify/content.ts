@@ -18,6 +18,13 @@ const DEFINED: Record<string, string[]> = {
 /** GPX 1.0 has no <type> on routes and tracks. */
 const isDefined = (kind: string, name: string, gpx10: boolean) =>
   DEFINED[kind].includes(name) && !(gpx10 && name === "type" && (kind === "rte" || kind === "trk"));
+/** The same for the elements read by name in metadataOf, and for links. */
+const DEFINED_10_ROOT = ["name", "desc", "author", "email", "url", "urlname", "time", "keywords", "bounds", "wpt", "rte", "trk"];
+const DEFINED_11_ROOT = ["metadata", "wpt", "rte", "trk", "extensions"];
+const DEFINED_METADATA = ["name", "desc", "author", "copyright", "link", "time", "keywords", "bounds", "extensions"];
+const DEFINED_AUTHOR = ["name", "email", "link"];
+const DEFINED_COPYRIGHT = ["year", "license"];
+const DEFINED_LINK = ["text", "type"];
 /** Children read on their own, or by another check. */
 const STRUCTURE = ["metadata", "wpt", "rte", "rtept", "trk", "trkseg", "trkpt"];
 const NUMERIC = new Set(["ele", "magvar", "geoidheight", "sat", "hdop", "vdop", "pdop", "ageofdgpsdata", "dgpsid", "number"]);
@@ -44,7 +51,7 @@ const emailText = (id: string | null, domain: string | null) => `id=${JSON.strin
 class Reader {
   readonly root: Element;
   private readonly ns: string | null;
-  /** Elements in the GPX namespace that GPX does not define there, by name, with their count. */
+  /** Elements that GPX does not define where they stand, by name, with their count. */
   readonly undefinedElements = new Map<string, number>();
 
   constructor(xml: Document) {
@@ -58,7 +65,33 @@ class Reader {
     return kids(el).filter(c => c.namespaceURI === this.ns && (name === undefined || c.localName === name));
   }
 
+  private noteUndefined(el: Element) {
+    const name = el.namespaceURI === this.ns ? el.localName : el.nodeName;
+    this.undefinedElements.set(name, (this.undefinedElements.get(name) ?? 0) + 1);
+  }
+
+  /**
+   * Notes the children from other namespaces, or from none. GPX 1.1 allows them only inside
+   * <extensions>; in GPX 1.0 they are private elements, which R17 checks.
+   */
+  noteForeign(el: Element) {
+    if (this.isGpx10) return;
+    for (const child of kids(el)) {
+      // An <extensions> without a namespace is exported as the GPX one.
+      const exported = child.namespaceURI === null && child.localName === "extensions";
+      if (child.namespaceURI !== this.ns && !exported) this.noteUndefined(child);
+    }
+  }
+
+  /** Notes every child GPX does not define, given the names it does. */
+  noteUnlisted(el: Element | undefined, defined: string[]) {
+    if (!el) return;
+    this.noteForeign(el);
+    for (const child of this.own(el)) if (!defined.includes(child.localName)) this.noteUndefined(child);
+  }
+
   link(el: Element): string {
+    this.noteUnlisted(el, DEFINED_LINK);
     return linkText(el.getAttribute("href") ?? "", trimmed(this.own(el, "text")[0]), trimmed(this.own(el, "type")[0]));
   }
 
@@ -69,6 +102,7 @@ class Reader {
   /** "name=value" of every child GPX defines for `kind`; `skip` names are left to other checks. */
   fields(el: Element, kind: string, skip: string[], withExtensions: boolean): string[] {
     const found: [string, string][] = [];
+    this.noteForeign(el);
     for (const child of this.own(el)) {
       const name = child.localName;
       if (skip.includes(name) || STRUCTURE.includes(name)) continue;
@@ -76,7 +110,7 @@ class Reader {
       if (name === "link") { found.push([name, this.link(child)]); continue; }
       if (this.isGpx10 && ["url", "urlname", "speed", "course"].includes(name)) continue;
       if (!isDefined(kind, name, this.isGpx10)) {
-        this.undefinedElements.set(name, (this.undefinedElements.get(name) ?? 0) + 1);
+        this.noteUndefined(child);
         continue;
       }
       const value = trimmed(child);
@@ -147,6 +181,7 @@ function metadataOf(reader: Reader, withExtensions: boolean): Metadata {
   set("name", trimmed(one(holder, "name")));
   set("desc", trimmed(one(holder, "desc")));
   let links: string[] = [];
+  reader.noteUnlisted(reader.root, reader.isGpx10 ? DEFINED_10_ROOT : DEFINED_11_ROOT);
   if (reader.isGpx10) {
     set("author name", trimmed(one(holder, "author")));
     // GPX 1.1 needs a domain: an address without "@" is written with domain "unknown"
@@ -157,10 +192,13 @@ function metadataOf(reader: Reader, withExtensions: boolean): Metadata {
     if (url || text) links = [linkText(url, text, "")];
   } else {
     const author = one(holder, "author"), email = one(author, "email"), authorLink = one(author, "link");
+    reader.noteUnlisted(holder, DEFINED_METADATA);
+    reader.noteUnlisted(author, DEFINED_AUTHOR);
     set("author name", trimmed(one(author, "name")));
     if (email) set("author email", emailText(email.getAttribute("id"), email.getAttribute("domain")));
     if (authorLink) set("author link", reader.link(authorLink));
     const copyright = one(holder, "copyright");
+    reader.noteUnlisted(copyright, DEFINED_COPYRIGHT);
     set("copyright holder", (copyright?.getAttribute("author") ?? "").trim());
     set("copyright year", trimmed(one(copyright, "year")));
     set("copyright license", trimmed(one(copyright, "license")));

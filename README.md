@@ -66,7 +66,7 @@ docker compose up --build
 ### Access the application
 
 - Frontend: http://localhost:81
-- API documentation: http://localhost:8000/docs
+- API documentation: http://localhost:8000/docs (your browser loads the page's scripts and styles from `cdn.jsdelivr.net`, so it needs internet access; `http://localhost:8000/openapi.json` does not)
 - API health endpoint: http://localhost:81/v1/gpx/health/ready
 
 Port 81 is published on every network interface of the host, so other machines on your network can open the application and call the API through it, without authentication. To keep it on this machine, change `"81:80"` to `"127.0.0.1:81:80"` in `docker-compose.yml`.
@@ -134,14 +134,14 @@ The interface has five stages. Every value it shows is checked against an indepe
    - a distance method: `auto` (geodesic up to 50,000 points, haversine above), `geodesic` or `haversine`;
    - optionally, reverse geocoding (online; at least 1 second per waypoint).
 
-   The estimate shows the method used, the number of markers and waypoints, and the place-name lookups, before anything is generated. An interval that would exceed the waypoint maximum is blocked, with the smallest interval that fits.
+   The estimate shows the method used, the number of markers and waypoints, and the place-name lookups, before anything is generated. An interval that would exceed the waypoint maximum is blocked, with the smallest interval that fits, rounded up to a whole metre.
 3. **Generate** – the API creates the enriched GPX; nothing is downloaded yet. The browser then runs the review checks and shows “Checking…” until they end. They run in short slices, so the page keeps responding; on a very large track it can still pause for a moment, because the browser cannot interrupt the parsing of one file or the drawing of the views.
 4. **Review** – the review checks compare the output with the source: every track point (latitude, longitude, elevation, time) and every original waypoint and route unchanged, with all their fields; track names, links, point details and extensions, and the file's own metadata, kept (R18, R19); the count, names, descriptions and positions of every generated marker against the browser's own computation; markers on the track. All markers are listed. Two views draw the verified data, with no map service and nothing fetched: an **elevation profile** (elevation against distance along the track; the line breaks at segment gaps and wherever a point has no elevation; peaks and dips are kept exactly when a long track is reduced to the screen width) and a **track plot** (the route to scale, north up, in an azimuthal equidistant projection on WGS-84, continuous across 180° and near the poles; dashed lines join segment gaps). Hovering a waypoint in either view or in the table highlights it everywhere. Confirmation is possible only when no check fails.
 5. **Export** – download the file. Its SHA-256 is shown so the saved copy can be compared with `sha256sum`.
 
-Tolerances (`frontend/src/verify/tolerance.ts`): values copied from the file must match exactly; computed marker positions and elevations within 0.5 m; distances within 0.01 %. The number of markers comes from the browser's own distance; only a marker within rounding (one part in 10⁹) of the very end of the track may be present or absent.
+Tolerances (`frontend/src/verify/tolerance.ts`): values copied from the file must match exactly; computed marker positions and elevations within 0.5 m; distances within 0.01 %; elevation statistics within 0.005 m, because the API rounds them to 0.01 m. The number of markers comes from the browser's own distance; only a marker within rounding (one part in 10⁹) of the very end of the track may be present or absent.
 
-Markers are placed on the path the distance method measures: the WGS-84 geodesic for `geodesic`, the great circle for `haversine` (elevation is interpolated linearly). This holds across 180° of longitude and near the poles; the review checks (R14–R16) confirm it for every marker. Two consecutive track points on opposite sides of the Earth (within about 640 m of exactly opposite) have no usable great circle between them, so generation with `haversine` is refused with HTTP 400; `geodesic` works.
+Markers are placed on the path the distance method measures: the WGS-84 geodesic for `geodesic`, the great circle for `haversine` (elevation is interpolated linearly). This holds across 180° of longitude and near the poles; the review checks (R14–R16) confirm it for every marker. Two consecutive track points on opposite sides of the Earth (within about 640 m of exactly opposite) have no usable great circle between them, so generation with `haversine` is refused with HTTP 400; `geodesic` works. When a point has no elevation, the distance to its neighbours is horizontal only, and a marker beside it has no elevation.
 
 ## Using the REST API
 
@@ -168,7 +168,7 @@ curl -X POST \
   http://localhost:8000/v1/gpx/analyze
 ```
 
-The response includes the track summary and elevation statistics, plus: points with elevation, waypoints already in the file, start and end point, bounds, recorded times (UTC, with the number of timestamps that go backwards), distances (`haversine` always; `geodesic` up to 50,000 points) with the segment-gap count and length, and the generation limits in effect.
+The response includes the track summary and elevation statistics, plus: points with elevation, waypoints already in the file, start and end point, bounds, recorded times (UTC, and a time without an offset is read as UTC) with the number of timestamps that go backwards, distances (`haversine` always; `geodesic` up to 50,000 points) with the segment-gap count and length, and the generation limits in effect.
 
 `POST /v1/gpx/elevation` returns the same response and is deprecated; use `/v1/gpx/analyze`.
 
@@ -192,7 +192,7 @@ The response headers `X-Total-Distance-M` and `X-Distance-Method` give the track
 |---|---|
 | 400 | The file or a parameter value is not accepted; `detail` is a message |
 | 413 | The request body is over the limit |
-| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` or 9001 m, or a misspelled field such as `elev`, sent to `/distance`, or a form field that `/generate-waypoints` does not know); `detail` is a list with one entry per problem, not a message |
+| 422 | A field is missing or malformed (for example no `trail_prefix`, a `step_size` that is not a number, or a latitude of 95 or an elevation of `NaN` or 9001 m, or a misspelled field such as `elev`, or an unknown `distance_method`, sent to `/distance`, or a form field that `/generate-waypoints` does not know); `detail` is a list with one entry per problem, not a message |
 | 429 | A reverse-geocoding request is already running, or the nginx rate limit was reached |
 | 500 | Server fault; `detail` is a generic message (see `TRAILONE_DEBUG` for the exception). If a reverse-geocoding setting is wrong, `detail` says that geocoding is unavailable and the API log has the reason |
 | 503 | The server is busy processing other files |
@@ -245,7 +245,7 @@ curl -N -X POST \
 
 - `start` gives the number of lookups planned (0 without reverse geocoding); one `progress` line follows each lookup; the last line is `result` (the GPX as a JSON string, with the counts that the plain response sends in headers) or `error` (`{"type": "error", "detail": "..."}`).
 - Invalid input, oversized files, busy limits and a wrong geocoding setting are still reported as ordinary HTTP errors (400, 413, 422, 429, 500, 503) before the stream starts.
-- If the client disconnects, the remaining lookups are not made.
+- If the client disconnects, the remaining lookups are not made. Without streaming they still are, and until they end another geocoding request gets HTTP 429.
 - Without that `Accept` header the response is unchanged (`application/gpx+xml`).
 
 Place names are © OpenStreetMap contributors, available under the ODbL. Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) before using the public server; for heavier use, point `TRAILONE_REVERSE_GEOCODE_URL` at your own instance.
@@ -262,7 +262,13 @@ curl -X POST http://localhost:8000/v1/gpx/distance \
   }'
 ```
 
-Elevations are optional and follow the same range as a file's track points, -1000 to 9000 m. A field the endpoint does not know, such as `elev`, is refused with HTTP 422.
+Elevations are optional and follow the same range as a file's track points, -1000 to 9000 m; if either is missing, the distance is horizontal only. `distance_method` is optional too (`auto` by default). Here `auto` means `geodesic`, unless you also send `dataset_size` (an integer of 2 or more, the number of points in the track the pair belongs to) above 50,000, which makes it `haversine` as for a whole track. A field the endpoint does not know, such as `elev`, is refused with HTTP 422.
+
+The response gives the 3D distance in metres and kilometres, and the method used:
+
+```json
+{"distance_m": 1400.848, "distance_km": 1.400848, "distance_method_used": "geodesic"}
+```
 
 ## Input requirements
 
@@ -276,12 +282,13 @@ The GPX uploader expects:
 - elevation is optional; when present it must be between -1000 and 9000 m (checked for every track point)
 - plain numbers: `1_0` or digits of another script, which Python would read as a number, get the whole file refused
 - a real number wherever a track point, waypoint or route point has `<ele>`, `<magvar>`, `<geoidheight>`, `<hdop>`, `<vdop>`, `<pdop>` or `<ageofdgpsdata>`; `nan`, `inf` or a number too large to store gets the whole file refused, because GPX 1.1 cannot hold them
+- a whole number in `<sat>`, `<dgpsid>` and in the `<number>` of a route or track, and one of `none`, `2d`, `3d`, `dgps` or `pps` in `<fix>` (`3` is accepted too); anything else gets the whole file refused
 - a readable `<time>` wherever a track point, waypoint or route point has one, such as `2026-01-31T08:30:00Z`; a date alone, a leap second (`23:59:60`) or a time outside the years 1 to 9999 in UTC gets the whole file refused, because it could not be kept in the output. An empty `<time>` counts as no time, and an empty `<ele>`, `<name>` or `<desc>` as none, in the API and in the browser checks
 
 Waypoint generation also needs:
 
 - a trail prefix of 3–6 uppercase letters (`trail_prefix`)
-- an interval above 0 and up to 100 km (`step_size`)
+- an interval above 0 and up to 100 km (`step_size`); below 0.000001 km (1 mm) marker names repeat, because they have at most six decimals
 
 The output is always GPX 1.1. For GPX 1.0 input, what 1.1 has no element for is moved into `<extensions>` of the same element, with its text unchanged: track-point `<speed>` and `<course>` into Garmin `TrackPointExtension` v2 (`gpxtpx:speed`, `gpxtpx:course`; a value already in such an extension is kept); waypoint and route-point `<speed>` and `<course>` as the GPX 1.0 elements themselves (`gpx10:` namespace); private elements from other namespaces, or from none, unchanged. The review check R17 confirms each value, and each private element with everything inside it. XML is parsed with Python's standard library on every install (gpxpy would otherwise switch to lxml when it is present).
 
@@ -291,7 +298,7 @@ Limits:
 - maximum points: 200,000, counting track points, waypoints and route points together (`TRAILONE_MAX_POINTS`); a file with more is refused before it is fully parsed
 - maximum XML elements of every kind: 1,000,000 (`TRAILONE_MAX_ELEMENTS`), checked in the same way; a 20 MiB recording with heart rate, cadence and temperature on every point has about 650,000
 - at most 2 GPX files are processed at once per API process, from parsing to the finished output (`TRAILONE_MAX_CONCURRENT_PARSES`); a request with reverse geocoding gives its place back before the lookups, and `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` limits those; further requests wait up to 30 s (`TRAILONE_PARSE_WAIT_TIMEOUT_S`) and then get HTTP 503 with `Retry-After`
-- maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track
+- maximum generated waypoints per request: 5,000 (`TRAILONE_MAX_GENERATED_WAYPOINTS`); a smaller step is refused with HTTP 400 naming the smallest step that fits the track, rounded up to a whole metre
 
 The file limit is set by `TRAILONE_MAX_UPLOAD_SIZE_BYTES`. The whole request body is limited to 21 MiB, which leaves room for multipart encoding: by nginx (`client_max_body_size 21m` in [frontend/nginx.conf](frontend/nginx.conf)) and by the API itself (`TRAILONE_MAX_REQUEST_BODY_BYTES`), which refuses a larger body with HTTP 413 before reading it.
 
@@ -307,7 +314,7 @@ Then rebuild the images and update the limit tests and both READMEs.
 
 The backend uses environment variables with the `TRAILONE_` prefix. The defaults are defined in [api/app/core/config.py](api/app/core/config.py).
 
-Settings are read once when the API process starts (all of them, including the reverse-geocoding ones); restart the API after changing any value.
+Settings are read once when the API process starts (all of them, including the reverse-geocoding ones); restart the API after changing any value. A value of the wrong type or outside the range given below stops the API from starting, and its log names the setting. A wrong `TRAILONE_REVERSE_GEOCODE_URL` or an empty `TRAILONE_REVERSE_GEOCODE_USER_AGENT` does not: only requests with reverse geocoding then fail, with HTTP 500.
 
 General settings:
 
@@ -316,14 +323,14 @@ General settings:
 | `TRAILONE_APP_NAME` | `TrailOne GPX API` | Name shown in the API documentation and by `/health/ready` |
 | `TRAILONE_APP_VERSION` | `1.0.0` | Version shown in the same places |
 | `TRAILONE_DEBUG` | `false` | Answers HTTP 500 with the full traceback instead of the generic message; leave it off except while debugging |
-| `TRAILONE_LOG_LEVEL` | `INFO` | Log level |
+| `TRAILONE_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; any other value counts as `INFO` |
 | `TRAILONE_MAX_UPLOAD_SIZE_BYTES` | `20971520` | GPX file limit (20 MiB); see [Input requirements](#input-requirements) before raising it |
-| `TRAILONE_MAX_REQUEST_BODY_BYTES` | `22020096` | Whole request body (21 MiB); keep equal to nginx `client_max_body_size` |
+| `TRAILONE_MAX_REQUEST_BODY_BYTES` | `22020096` | Whole request body (21 MiB), above 0; keep equal to nginx `client_max_body_size` |
 | `TRAILONE_MAX_POINTS` | `200000` | Track points, waypoints and route points per file, together |
-| `TRAILONE_MAX_ELEMENTS` | `1000000` | XML elements of every kind per file |
-| `TRAILONE_MAX_GENERATED_WAYPOINTS` | `5000` | Waypoints generated per request |
-| `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files processed at once per process |
-| `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Wait for a free place before HTTP 503 |
+| `TRAILONE_MAX_ELEMENTS` | `1000000` | XML elements of every kind per file, above 0 |
+| `TRAILONE_MAX_GENERATED_WAYPOINTS` | `5000` | Waypoints generated per request, 5 or more |
+| `TRAILONE_MAX_CONCURRENT_PARSES` | `2` | GPX files processed at once per process, 1 or more |
+| `TRAILONE_PARSE_WAIT_TIMEOUT_S` | `30` | Seconds to wait for a free place before HTTP 503, above 0 |
 
 Reverse geocoding settings:
 
@@ -332,13 +339,13 @@ Reverse geocoding settings:
 | `TRAILONE_REVERSE_GEOCODE_URL` | `https://nominatim.openstreetmap.org/reverse` | Nominatim `/reverse` endpoint (HTTPS only) |
 | `TRAILONE_REVERSE_GEOCODE_USER_AGENT` | `TrailOne-GPX-Platform/1.0 (+https://github.com/nestrada88/trailone-platform)` | Identifying User-Agent required by Nominatim |
 | `TRAILONE_REVERSE_GEOCODE_ACCEPT_LANGUAGE` | empty | Optional `Accept-Language`, for example `es` |
-| `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S` | `10` | Time for one request, including the whole reply |
-| `TRAILONE_REVERSE_GEOCODE_MIN_INTERVAL_S` | `1.0` | Minimum time between requests (never below 1.0 for the public server) |
+| `TRAILONE_REVERSE_GEOCODE_TIMEOUT_S` | `10` | Seconds for one request, including the whole reply; above 0, at most 60 |
+| `TRAILONE_REVERSE_GEOCODE_MIN_INTERVAL_S` | `1.0` | Minimum seconds between requests, 0 or more (never below 1.0 for the public server) |
 | `TRAILONE_REVERSE_GEOCODE_MAX_ATTEMPTS` | `3` | Attempts per coordinate (1–5) |
-| `TRAILONE_REVERSE_GEOCODE_CACHE_SIZE` | `2048` | In-memory cache entries (0 disables) |
-| `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` | `200` | Waypoints geocoded per request |
-| `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` | `1` | Geocoding requests in progress at once per process; more get HTTP 429 |
-| `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` | `240` | Geocoding time per request; keep below the nginx `proxy_read_timeout` (300 s) |
+| `TRAILONE_REVERSE_GEOCODE_CACHE_SIZE` | `2048` | In-memory cache entries, 0 or more (0 disables) |
+| `TRAILONE_REVERSE_GEOCODE_MAX_WAYPOINTS` | `200` | Waypoints geocoded per request, 1 or more |
+| `TRAILONE_REVERSE_GEOCODE_MAX_CONCURRENT` | `1` | Geocoding requests in progress at once per process, 1 or more; further ones get HTTP 429 |
+| `TRAILONE_REVERSE_GEOCODE_TIME_BUDGET_S` | `240` | Seconds of geocoding per request, above 0; keep below the nginx `proxy_read_timeout` (300 s) |
 
 ### Setting values
 
@@ -363,10 +370,12 @@ export TRAILONE_LOG_LEVEL=DEBUG
 
 When waypoint generation succeeds, the downloaded GPX file contains:
 
-- the original tracks, routes and waypoints preserved from the uploaded GPX, with every link and extension, written as GPX 1.1. Unusual details are kept too: a link without an address, and extension elements without a namespace, which stay without one although GPX 1.1 asks for one. Three things are written differently:
+- the original tracks, routes and waypoints preserved from the uploaded GPX, with every link and extension, written as GPX 1.1. Unusual details are kept too: a link without an address, and extension elements without a namespace, which stay without one although GPX 1.1 asks for one. These things are written differently or left out:
   - a longitude of exactly +180 is written as -180, the same meridian, because GPX 1.1 allows only -180 ≤ longitude < 180
   - times are kept to the microsecond (further digits are cut, and the browser checks compare them at that precision) and coordinates to double precision (about 15 significant digits)
-  - elements that GPX does not define where they stand, such as `<speed>` directly in a GPX 1.1 track point, are not exported; review check R18 names them
+  - numbers are written anew with the same value, so `1.10` becomes `1.1` and a latitude of `12` becomes `12.0`
+  - elements that GPX does not define where they stand, such as `<speed>` or another program's element directly in a GPX 1.1 track point instead of in its `<extensions>`, are not exported; review check R18 names them, at every level of the file
+  - XML comments, processing instructions and attributes that GPX does not define, such as `xsi:schemaLocation`, are not exported, and no check names them
 - distance markers at the requested interval, named `PREFIX_KM001`, `PREFIX_KM002`, … for whole-km steps and `PREFIX_KM000.5`, `PREFIX_KM001.0`, … for fractional steps, with at most six decimals (an exact half rounds up, so a 0.0078125 km step starts at `PREFIX_KM000.007813`; the position still uses the exact step); distance is measured within each track segment, so gaps between segments are not counted
 - markers for the trail head (`PREFIX_TH`), trail end (`PREFIX_TE`) and halfway point (`PREFIX_MP`), plus the highest (`PREFIX_HE`) and lowest (`PREFIX_LE`) point when the track has elevation data. Files exported before this naming use `HLF`, `HGH`, `LWT` and two-digit kilometres; they are not changed when uploaded again
 - the uploaded file's own metadata:
