@@ -193,6 +193,9 @@ def validate_request_inputs(gpx, filename: str, trail_prefix: str, step_size: fl
     # Point counts, coordinates and elevations are checked by parse_gpx_file(strict=True).
 
 
+# Uploads are read as UTF-8 everywhere, whatever encoding their XML declaration names, as
+# the browser checks do. A reading that followed a wrong label would garble accented text.
+_NOT_UTF8 = 'GPX payload must be valid UTF-8 text.'
 _COUNT_CHUNK_BYTES = 1024 * 1024
 _POINT_TAGS = frozenset(('trkpt', 'wpt', 'rtept'))
 
@@ -225,6 +228,8 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
     text, so a file within every limit could expand to a hundred times its size. GPX
     declares none; the five built into XML (such as &amp;) and character references need
     no declaration.
+
+    The bytes are read as UTF-8 like in the full parse, so both see the same elements.
     """
     count = 0
     elements = 0
@@ -242,7 +247,7 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
     def entity_declared(*_declaration):
         raise _EntityDeclared
 
-    parser = expat.ParserCreate(namespace_separator=' ')
+    parser = expat.ParserCreate('utf-8', namespace_separator=' ')
     parser.StartElementHandler = start
     parser.EntityDeclHandler = entity_declared
     try:
@@ -260,6 +265,10 @@ def count_points(content: bytes, max_points: int, max_elements: int = 1_000_000)
     except _EntityDeclared:
         raise GPXProcessingError('GPX file declares XML entities (<!ENTITY>), which are not accepted.') from None
     except expat.ExpatError as exc:
+        try:
+            content.decode('utf-8')
+        except UnicodeDecodeError:
+            raise GPXProcessingError(_NOT_UTF8) from exc
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
     return count
 
@@ -276,16 +285,16 @@ def parse_gpx_bytes(content: bytes):
         text = content.decode('utf-8')
         parser = gpxpy.parser.GPXParser(text)
         parser.gpx = SourceGPX()
-        gpx = parser.parse(_missing_version(content))
+        gpx = parser.parse(_missing_version(text))
     except UnicodeDecodeError as exc:
-        raise GPXProcessingError('GPX payload must be valid UTF-8 text.') from exc
+        raise GPXProcessingError(_NOT_UTF8) from exc
     except Exception as exc:
         raise GPXProcessingError(f'Unable to parse GPX payload: {exc}') from exc
     if gpx.version == '1.0':
-        carry_gpx10_fields(gpx, content)
+        carry_gpx10_fields(gpx, text)
         gpx.source_links = {}
     else:
-        gpx.source_links = read_repeated_links(gpx, content)
+        gpx.source_links = read_repeated_links(gpx, text)
         read_unqualified_extensions(gpx, text)
     return gpx
 
@@ -305,12 +314,12 @@ _BEFORE_LINK = {
 _POINT_BEFORE_LINK = ('ele', 'time', 'magvar', 'geoidheight', 'name', 'cmt', 'desc', 'src')
 
 
-def _missing_version(content: bytes) -> str | None:
+def _missing_version(text: str) -> str | None:
     """'1.1' for a file in the GPX 1.1 namespace without a version attribute, else None.
 
     gpxpy reads such a file as GPX 1.0 and drops its links and extensions.
     """
-    root = next(ET.iterparse(io.BytesIO(content), events=('start',)))[1]
+    root = next(ET.iterparse(io.StringIO(text), events=('start',)))[1]
     return '1.1' if root.get('version') is None and _local(root.tag)[0] == GPX11_NS else None
 
 
@@ -328,19 +337,19 @@ def _gpx_objects(gpx) -> dict[str, list]:
     }
 
 
-def read_repeated_links(gpx, content: bytes) -> dict[tuple[str, int], list[ET.Element]]:
+def read_repeated_links(gpx, text: str) -> dict[tuple[str, int], list[ET.Element]]:
     """Every <link> of the elements that have more than one, as GPX 1.1 elements.
 
     GPX 1.1 allows any number of links; gpxpy keeps the first and drops the rest.
     The file is streamed once; point elements are cleared as they are read.
     """
-    if b'link' not in content:
+    if 'link' not in text:
         return {}
     found: dict[tuple[str, int], list[ET.Element]] = {}
     counts = dict.fromkeys(_LINK_PARENTS, 0)
     stack: list[str] = []
     root_ns = None
-    for event, item in ET.iterparse(io.BytesIO(content), events=('start', 'end')):
+    for event, item in ET.iterparse(io.StringIO(text), events=('start', 'end')):
         ns, name = _local(item.tag)
         if event == 'start':
             if root_ns is None:
@@ -551,7 +560,7 @@ def _local(tag: str) -> tuple[str, str]:
     return '', tag
 
 
-def carry_gpx10_fields(gpx, content: bytes) -> None:
+def carry_gpx10_fields(gpx, text: str) -> None:
     """Keep what GPX 1.1 has no element for when a GPX 1.0 file is written as 1.1.
 
     gpxpy reads <speed> and <course> but GPX 1.1 dropped them, and it ignores the
@@ -570,7 +579,7 @@ def carry_gpx10_fields(gpx, content: bytes) -> None:
     prefixes: dict[str, str] = {}
     stack: list[str] = []
     try:
-        for event, item in ET.iterparse(io.BytesIO(content), events=('start-ns', 'start', 'end')):
+        for event, item in ET.iterparse(io.StringIO(text), events=('start-ns', 'start', 'end')):
             if event == 'start-ns':
                 prefix, uri = item
                 if prefix and uri not in (GPX10_NS,):
