@@ -38,7 +38,7 @@ const failed = (checks: Check[]) => checks.filter(c => c.status === "fail").map(
 
 describe("real API output (fixtures)", () => {
   it("covers every battery case", () => {
-    expect(FIXTURES.length).toBe(27);
+    expect(FIXTURES.length).toBe(29);
   });
 
   for (const f of FIXTURES) {
@@ -247,6 +247,26 @@ describe("tampered output fails the check that guards it", () => {
     expect(ids(output("a@b", "c"))).toEqual([]);
     expect(ids(output("a", "b@c"))).toEqual(["R19"]);
   });
+
+  // UTF-8 bytes read as ISO-8859-1, which the export did where the file's label said so.
+  const garble = (el: Element) => {
+    el.textContent = String.fromCharCode(...new TextEncoder().encode(el.textContent ?? ""));
+  };
+  const labelled: [string, string, string, (doc: Document) => Element][] = [
+    ["file link", "R19", "encoding_label", d => inside(d, "metadata", "link")[1]],
+    ["waypoint link", "R5", "encoding_label", d => inside(d, "wpt", "link")[1]],
+    ["route link", "R4", "encoding_label", d => inside(d, "rte", "link")[1]],
+    ["track link", "R18", "encoding_label", d => inside(d, "trk", "link")[1]],
+    ["track point link", "R18", "encoding_label", d => inside(d, "trkpt", "link")[1]],
+    ["private element", "R17", "gpx10_encoding_label", d => all(d, "p")[0]],
+  ];
+  for (const [what, id, name, find] of labelled) {
+    it(`wrong encoding label: garbled ${what} → ${id}`, () => {
+      const output = mutate(d => { const el = find(d); garble(el.getElementsByTagNameNS("*", "text")[0] ?? el); }, name);
+      expect(output).toContain("VolcÃ¡n");
+      expect(failed(review(fixture(name), output).checks)).toEqual([id]);
+    });
+  }
 
   it("GPX 1.0: a private element moved to the GPX namespace → R17", () => {
     const output = mutate(d => requalify(unqualified(d, "p")), "gpx10_no_namespace");

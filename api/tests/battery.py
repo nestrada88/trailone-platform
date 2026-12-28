@@ -348,3 +348,52 @@ def case_gpx10_no_namespace() -> bytes:
 
 
 CASES['gpx10_no_namespace'] = case_gpx10_no_namespace
+
+
+def _accented(name: str) -> str:
+    """Letters that take two, three and four bytes in UTF-8."""
+    return f'{name} Volc\u00e1n Ca\u00f1\u00f3n \u5c71 \U0001f97e'
+
+
+def case_encoding_label() -> bytes:
+    """GPX 1.1 saved in UTF-8 but labelled ISO-8859-1, with accented links at every level."""
+    def links(name: str) -> str:
+        text = _accented(name)
+        return ''.join(f'<link href="https://example.com/{n}/{text}"><text>{n} {text}</text></link>' for n in (1, 2))
+
+    def extensions(name: str) -> str:
+        return f'<extensions><x:{name} k="{_accented(name)}">{_accented(name)}</x:{name}></extensions>'
+
+    return f'''<?xml version="1.0" encoding="ISO-8859-1"?>
+<gpx version="1.1" creator="battery" xmlns="{NS11}" xmlns:x="urn:x">
+<metadata><name>{_accented("File")}</name>{links("meta")}{extensions("meta")}</metadata>
+<wpt lat="12.0005" lon="-86.0"><name>{_accented("Spring")}</name>{links("w")}{extensions("w")}</wpt>
+<rte><name>{_accented("Route")}</name>{links("r")}{extensions("r")}<rtept lat="12.0" lon="-86.0">{links("rp")}</rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>{_accented("Track")}</name>{links("t")}{extensions("t")}<trkseg>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele>{links("p")}{extensions("p")}</trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele></trkpt>
+</trkseg></trk>
+{extensions("root")}</gpx>'''.encode()
+
+
+CASES['encoding_label'] = case_encoding_label
+
+
+def case_gpx10_encoding_label() -> bytes:
+    """GPX 1.0 saved in UTF-8 but labelled ISO-8859-1, with accented private elements at every level."""
+    def private(name: str) -> str:
+        return f'<x:{name} k="{_accented(name)}">{_accented(name)}</x:{name}>'
+
+    return f'''<?xml version="1.0" encoding="ISO-8859-1"?>
+<gpx version="1.0" creator="battery" xmlns="{NS10}" xmlns:x="urn:x">{private("root")}
+<wpt lat="12.0005" lon="-86.0"><name>{_accented("Spring")}</name>{private("w")}</wpt>
+<rte><name>{_accented("Route")}</name>{private("r")}<rtept lat="12.0" lon="-86.0">{private("rp")}</rtept><rtept lat="12.01" lon="-86.0"/></rte>
+<trk><name>{_accented("Track")}</name>{private("t")}<trkseg>
+<trkpt lat="12.0" lon="-86.0"><ele>100</ele>{private("p")}<speed>1.5</speed></trkpt>
+<trkpt lat="12.001" lon="-86.0"><ele>101</ele></trkpt>
+<trkpt lat="12.002" lon="-86.0"><ele>102</ele></trkpt>
+{private("s")}</trkseg></trk></gpx>'''.encode()
+
+
+CASES['gpx10_encoding_label'] = case_gpx10_encoding_label
