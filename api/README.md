@@ -23,7 +23,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The API listens on http://localhost:8000; interactive documentation is at http://localhost:8000/docs.
+The API listens on http://localhost:8000; interactive documentation is at http://localhost:8000/docs (the page loads its scripts and styles from `cdn.jsdelivr.net`).
 
 ## Endpoints
 
@@ -32,7 +32,7 @@ The API listens on http://localhost:8000; interactive documentation is at http:/
 - `POST /v1/gpx/analyze`: track counts, elevation statistics (`null` without elevation data), start and end, bounds, recorded times, distances, segment gaps and the generation limits in effect
 - `POST /v1/gpx/elevation`: deprecated, identical to `/analyze`
 - `POST /v1/gpx/generate-waypoints`: GPX 1.1 download with generated waypoints; with `Accept: application/x-ndjson`, a stream of progress lines while place names are looked up, then the result (see the root README, "Progress while geocoding")
-- `POST /v1/gpx/distance`: 3D distance between two points
+- `POST /v1/gpx/distance`: 3D distance between two points, in metres and kilometres, with the method used; an optional `dataset_size` above 50,000 makes `auto` choose `haversine` (see the root README)
 
 Responses: 200 with the GPX file (or the NDJSON stream when requested), 400 for invalid input (with a message), 413 for a request body over 21 MiB, 422 for a missing or malformed field, or one `/distance` or `/generate-waypoints` does not know (`detail` is a list, not a message), 429 when a reverse-geocoding request is already running, 503 when the server is busy processing other files, 500 with a generic message for server faults (details are logged; with `TRAILONE_DEBUG=true` the response is the traceback) and, when a reverse-geocoding setting is wrong, for requests with `reverse_geocode=true`.
 

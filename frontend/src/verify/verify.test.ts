@@ -309,6 +309,24 @@ describe("tampered output fails the check that guards it", () => {
     expect(r18?.actual).toContain("speed (1)");
   });
 
+  it("names them at every level and from every namespace", () => {
+    const f = fixture("rich"), other = '<x:other/><x:extensions/><plain xmlns=""/><unknown/>';
+    const levels = ["metadata", "author", "copyright", "wpt", "rte", "rtept", "trk", "trkseg", "trkpt", "link", "gpx"];
+    for (const level of levels) {
+      const source = f.source.replace(new RegExp(`</${level}>`), `${other}</${level}>`);
+      expect(source, level).not.toBe(f.source);
+      const r18 = review({ ...f, source }).checks.find(c => c.id === "R18");
+      expect(r18?.status, level).toBe("pass");
+      expect(r18?.actual, level).toMatch(/not exported: (?=.*x:other \(1\))(?=.*x:extensions \(1\))(?=.*plain \(1\))(?=.*unknown \(1\))/);
+    }
+  });
+
+  it("names nothing in files that hold only what GPX defines", () => {
+    for (const f of FIXTURES) {
+      expect(review(f).checks.find(c => c.id === "R18")?.actual, f.case).not.toContain("not exported");
+    }
+  });
+
   it("a marker name one unit off in its last decimal fails", () => {
     const rename = (d: Document) => {
       named(d, "BAT_KM000.007813").getElementsByTagNameNS("*", "name")[0].textContent = "BAT_KM000.007812";
